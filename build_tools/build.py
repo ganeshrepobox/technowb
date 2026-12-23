@@ -15,6 +15,7 @@ entire anti-piracy model rests on that check.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -222,13 +223,14 @@ def check_size(bundle: Path) -> None:
         print(f"\n  ok -- within the {WARN_INSTALL_SIZE_MB} MB advisory threshold")
 
 
-def write_third_party_notices(bundle: Path) -> None:
-    """NFR-503: ship a dependency manifest, and fail on copyleft."""
-    print("\n--- Third-party notices")
-    # Licence texts contain non-cp1252 characters (a Polish surname in one of
-    # them, for instance). On Windows the default console codec cannot encode
-    # them and pip-licenses dies with UnicodeEncodeError, so force UTF-8
-    # explicitly rather than depending on the ambient environment.
+def _pip_licenses(*extra_args: str) -> str:
+    """Run pip-licenses, forcing UTF-8.
+
+    Licence texts contain characters the Windows console codec cannot encode
+    (a Polish surname in one of them), and pip-licenses dies with
+    UnicodeEncodeError rather than degrading. Force UTF-8 explicitly rather
+    than depending on the ambient environment.
+    """
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run(
         [
@@ -237,12 +239,9 @@ def write_third_party_notices(bundle: Path) -> None:
             "ignore",  # prettytable deprecation noise from pip-licenses itself
             "-m",
             "piplicenses",
-            "--format=plain",
-            "--with-urls",
-            "--with-license-file",
-            "--no-license-path",
             "--ignore-packages",
             "technowb",
+            *extra_args,
         ],
         cwd=ROOT,
         capture_output=True,
@@ -256,25 +255,115 @@ def write_third_party_notices(bundle: Path) -> None:
             "FAILED: could not generate third-party notices (NFR-503).\n"
             f"{result.stderr.strip()[-800:]}"
         )
+    return result.stdout
 
-    notices = result.stdout
+
+def _runtime_package_names() -> set[str]:
+    """Names of packages that actually ship, plus their transitive closure.
+
+    Only [project.dependencies] and what they pull in end up in a customer's
+    install. Dev and build tooling -- pytest, ruff, mypy, Nuitka -- does not,
+    and must not be judged by the same licence rule. Nuitka in particular is
+    AGPLv3: that governs Nuitka itself, not automatically the application it
+    compiles, and conflating the two made this gate unusable.
+    """
+    import importlib.metadata as md
+
+    from packaging.requirements import Requirement
+
+    with (ROOT / "pyproject.toml").open("rb") as handle:
+        declared = tomllib.load(handle)["project"]["dependencies"]
+
+    def canon(name: str) -> str:
+        return name.lower().replace("_", "-")
+
+    pending = [canon(Requirement(spec).name) for spec in declared]
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            requires = md.metadata(name).get_all("Requires-Dist") or []
+        except md.PackageNotFoundError:
+            continue
+        for spec in requires:
+            requirement = Requirement(spec)
+            # Skip optional extras -- they are not installed unless asked for.
+            if requirement.marker and "extra" in str(requirement.marker):
+                continue
+            pending.append(canon(requirement.name))
+    return seen
+
+
+def write_third_party_notices(bundle: Path) -> None:
+    """NFR-503: ship a dependency manifest, and fail on copyleft.
+
+    Two corrections are baked in here, both found the hard way:
+
+    1. The gate reads each package's declared License FIELD, never the
+       licence text. Grepping the text for "GPL" failed every build -- the
+       LGPL text references the GNU GPL on almost every line, and Python's
+       own licence notes discuss GPL compatibility at length.
+
+    2. It judges only packages that SHIP. Build tooling is reported
+       separately, because Nuitka is AGPLv3 and would otherwise block every
+       build -- a question about the build tool, not about what we
+       distribute. See docs/TECH-STACK.md section 9.
+    """
+    print("\n--- Third-party notices")
+
+    manifest = json.loads(_pip_licenses("--format=json", "--with-urls"))
+    shipped = _runtime_package_names()
+
+    def is_copyleft(declared: str) -> bool:
+        upper = declared.upper()
+        if any(allowed in upper for allowed in COPYLEFT_ALLOWED):
+            return False  # LGPL: permitted for dynamically linked Qt
+        return any(marker in upper for marker in COPYLEFT_MARKERS)
+
+    offenders: list[str] = []
+    tooling_notes: list[str] = []
+    shipped_entries = []
+
+    for entry in manifest:
+        name = entry["Name"].lower().replace("_", "-")
+        declared = entry.get("License") or "UNKNOWN"
+        label = f"{entry['Name']} {entry['Version']} -- {declared}"
+        if name in shipped:
+            shipped_entries.append(entry)
+            if is_copyleft(declared):
+                offenders.append(label)
+        elif is_copyleft(declared):
+            tooling_notes.append(label)
+
+    if offenders:
+        print("\n  copyleft in SHIPPED dependencies:")
+        for line in offenders:
+            print(f"    {line}")
+        sys.exit(
+            "\nFAILED: a copyleft licence in code we distribute. This software is "
+            "SOLD -- read docs/TECH-STACK.md section 9 before overriding this."
+        )
+
+    if tooling_notes:
+        print("\n  copyleft in BUILD TOOLING (not distributed, but review):")
+        for line in tooling_notes:
+            print(f"    {line}")
+
+    # NOTE: "--with-license-files" (plural). pip-licenses 6.x kept the
+    # singular "--with-license-file" as a legacy path that raises
+    # KeyError: 'license_text'. The plural form is the working one.
+    notices = _pip_licenses(
+        "--format=plain", "--with-urls", "--with-license-files", "--no-license-path"
+    )
     (bundle / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
 
-    blocking = [
-        line
-        for line in notices.splitlines()
-        if any(marker in line.upper() for marker in COPYLEFT_MARKERS)
-        and not any(allowed in line.upper() for allowed in COPYLEFT_ALLOWED)
-    ]
-    if blocking:
-        print("\nCopyleft licences detected:")
-        for line in blocking:
-            print(f"  {line}")
-        sys.exit(
-            "\nFAILED: a copyleft dependency is present. This software is SOLD -- "
-            "read docs/TECH-STACK.md section 9 before overriding this."
-        )
-    print(f"ok -- written to {bundle / 'THIRD-PARTY-NOTICES.txt'}")
+    licences = sorted({(e.get("License") or "UNKNOWN") for e in shipped_entries})
+    print(f"\n  {len(shipped_entries)} shipped packages")
+    print(f"  licences: {', '.join(licences)}")
+    print(f"  ok -- written to {bundle / 'THIRD-PARTY-NOTICES.txt'}")
 
 
 def verify_packaged_build(bundle: Path) -> None:

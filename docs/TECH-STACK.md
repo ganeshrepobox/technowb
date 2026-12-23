@@ -27,7 +27,7 @@
 | **Tally XML export** | **lxml** | BSD |
 | **Cryptography (licensing, secrets)** | **cryptography** | Apache-2.0 / BSD |
 | **Hardware fingerprint, DPAPI, printers** | **pywin32** | PSF |
-| **Packaging (release)** | **Nuitka** | Apache-2.0 |
+| **Packaging (release)** | **Nuitka** | **AGPLv3 + proprietary** — see §9 |
 | **Installer** | **Inno Setup** | Free, permissive |
 | **Code signing** | **Azure Trusted Signing** | Service |
 | **Tests** | **pytest** + **pytest-qt** | MIT |
@@ -66,7 +66,7 @@ Be clear-eyed about the trade-off:
 
 | Cost | Reality | Mitigation |
 |---|---|---|
-| Install size | ~250–300 MB against NFR-504's 300 MB ceiling | Headless OpenCV, no pandas, Nuitka, trimmed Qt modules. Achievable but needs active attention — measure it from week one, not at the end. |
+| Install size | **Measured at phase 0: 65.3 MB** (Qt + Python runtime). My original ~250–300 MB estimate was wrong — it omitted that Nuitka compiles dependency source *into the executable*, then over-corrected. Adding OpenCV takes it to ~195 MB; force-including all twelve dependencies before anything used them produced 356.8 MB. | Headless OpenCV, no pandas, `PySide6-Essentials`, and bundling only what the code imports. The build prints a size breakdown every run. |
 | Startup time | 2–4 s against NFR-104's 5 s | Nuitka compilation, lazy imports of OpenCV and ReportLab |
 | Reverse engineering | A PyInstaller bundle can be unpacked and decompiled, making the licence check removable in minutes | **Nuitka compiles to machine code** — this is the main reason it is specified over PyInstaller (§6.1) |
 
@@ -300,12 +300,25 @@ You are **selling** this software. Dependency licences are a commercial matter, 
 | opencv-python-headless | Apache-2.0 | Attribution |
 | cryptography | Apache-2.0 / BSD | Attribution |
 | pywin32 | PSF | Attribution |
-| Nuitka | Apache-2.0 | Attribution |
+| **Nuitka** | **AGPLv3 + proprietary (dual)** | **Needs a decision before release.** Nuitka was Apache-2.0 historically and was relicensed; its own NOTICE reads *"relicensed under AGPLv3 and proprietary licenses"*. It is a **build tool**, not a shipped dependency, so this is not automatically a problem — GCC is GPL and GCC-compiled programs are not. But Nuitka links its own runtime helpers into the produced binary, and unlike GCC it ships no runtime-library exception. Kay Hayen sells **Nuitka Commercial** precisely for proprietary use. **Get this confirmed, or buy the commercial licence, before shipping to a paying customer.** See §8.1. |
 | Inno Setup | Permissive | Attribution |
 | **PyQt6** | GPL / paid commercial | **Do not use.** Use PySide6. |
 | **SumatraPDF, Emgu.CV, iText** | GPL / commercial | **Do not bundle** (§3.4) |
 
 **NFR-503 requires a recorded dependency list with licences.** Generate it automatically in CI (`pip-licenses` or equivalent), ship it as a `THIRD-PARTY-NOTICES.txt` in the installer, and fail the build if a new dependency arrives with a copyleft licence.
+
+### 9.1 The Nuitka licence decision
+
+Found by this project's own licence gate, on its own toolchain. The options, in the order I would consider them:
+
+| Option | Cost | Notes |
+|---|---|---|
+| **Buy Nuitka Commercial** | Paid, per developer | Removes the question entirely and adds stronger obfuscation — which is the reason Nuitka was chosen (§6.1). Most direct fit for a product you sell. |
+| **Pin an Apache-2.0 Nuitka** | Free | Nuitka 2.x was Apache-2.0. But 2.5.9 cannot build Python 3.13 without MSVC, so this means either an older Python or installing Visual Studio Build Tools. Verify the licence of whichever 2.x release you pin — do not assume. |
+| **Confirm AGPL does not reach the output** | A lawyer's time | May well be fine. Nuitka's FAQ and the scope of its linked runtime helpers are the things to examine. Cheaper than a licence if the answer is yes. |
+| **Switch to PyInstaller** | Free | GPL with a bona-fide exception that explicitly permits proprietary bundling. But it forfeits the tamper resistance that justified Nuitka: a PyInstaller bundle unpacks and decompiles in minutes, making the RSA licence check trivially removable. |
+
+Until this is resolved, builds are fine for development and testing. **Do not ship a build to a paying customer on an unresolved AGPL dependency.**
 
 ---
 

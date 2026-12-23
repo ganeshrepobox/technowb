@@ -39,8 +39,15 @@ dev = [
     "pytest-cov==6.0.0",
     "ruff==0.8.4",
     "mypy==1.14.0",
-    "nuitka==2.5.9",
-    "pip-licenses==5.0.0",           # Generates THIRD-PARTY-NOTICES (NFR-503)
+    "nuitka==4.4.4",                 # 2.5.9 cannot build Python 3.13 without MSVC;
+                                     # 4.x uses zig as its C backend, so no Visual
+                                     # Studio is required. NOTE: Nuitka 4.x is
+                                     # AGPLv3 + proprietary dual-licensed (it was
+                                     # Apache-2.0 historically) -- see
+                                     # docs/TECH-STACK.md section 9.
+    "pip-licenses==6.0.2",           # Generates THIRD-PARTY-NOTICES (NFR-503).
+                                     # 6.x reads PEP 639 License-Expression; 5.x
+                                     # reported UNKNOWN for 13 of 23 packages.
 ]
 
 [project.scripts]
