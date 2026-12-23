@@ -89,7 +89,8 @@ Use the `release` skill for a real release — it has the full checklist.
 |---|---|
 | 0 — scaffold, CI, packaging, installer | **done**. Packaged build 73.1 MB, ~100 s. |
 | 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
-| 2 — database schema, SQLAlchemy models, Alembic baseline | **next** |
+| 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
+| 3 — port the eight ReportLab layouts | **next**, but see Blocked work below |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
@@ -101,6 +102,17 @@ Use the `release` skill for a real release — it has the full checklist.
 | `stability.py` | The capture gate (§5.4) |
 | `validation.py` | The ten-rule save chain (§4.8) |
 | `weighment.py` | The lifecycle state machine and pending ageing (§4.1, §4.7) |
+
+`adapters/db/` holds the schema (§16.2). Three things there are enforced by
+the **database**, not application code, because the requirements say so:
+`tickets.ticket_number` UNIQUE (FR-704), `audit_log` append-only by trigger
+(FR-1209), and foreign keys via a per-connection `PRAGMA foreign_keys=ON`
+— SQLite parses `REFERENCES` and then ignores it without that (FR-1601).
+
+**Money is stored as integer paise** via the `Money` column type, not as a
+float. SQLite has no DECIMAL, and FR-1603 says exact. Passing a float to a
+money column raises rather than converting, so the violation surfaces where
+it happened.
 
 **Rounding is half-up, never banker's.** Python's `round()` rounds half to
 even, so `round(1236.5)` is 1236. For weights and money that is wrong, and

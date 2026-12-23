@@ -38,3 +38,6 @@ nuitka-crash-report.xml
 
 # Build log
 build-log.txt
+
+# Local scratch database
+.devdata/
