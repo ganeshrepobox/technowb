@@ -83,18 +83,43 @@ Use the `release` skill for a real release — it has the full checklist.
 | `release` | Cutting a release build. Multi-step, and skipping a step ships a broken installer. |
 | `add-migration` | Any database schema change. NFR-502 (upgrades preserve customer data) depends on getting this right every time. |
 
-## Current state — Phase 0
+## Current state — Phase 1 complete
 
-Phase 0 of `docs/TECH-STACK.md` §11 is complete: repository, structure, pinned dependencies, CI, PyInstaller packaging, Inno Setup installer, and a smoke-test window proving the stack end to end. The packaged build measures **73.1 MB** and takes **~100 seconds**.
+| Phase | State |
+|---|---|
+| 0 — scaffold, CI, packaging, installer | **done**. Packaged build 73.1 MB, ~100 s. |
+| 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
+| 2 — database schema, SQLAlchemy models, Alembic baseline | **next** |
 
-**Nothing in `core/` is implemented yet.** The next phase is phase 1 — the pure business logic (state machine, calculations, numbering, validation) with full unit tests, built from `REQUIREMENTS.md` §4 and §10.3. No UI.
+`core/` now holds, all tested directly against the requirement IDs:
 
-Phase ordering matters and is set out in `docs/TECH-STACK.md` §11. Two points in it are load-bearing:
-- **Phase 0 before features** — packaging failures found late are expensive, and are what produced defect D30.
-- **Phase 3 (print layouts) while reference slips exist** — parity is only verifiable against output from the old app.
+| Module | Covers |
+|---|---|
+| `types.py` | Statuses, the four ticket modes, movement, payment, GST treatment |
+| `calculations.py` | Net weight, goods value, GST (§4.9, §10.3) |
+| `numbering.py` | Ticket number format and financial year (§7) |
+| `stability.py` | The capture gate (§5.4) |
+| `validation.py` | The ten-rule save chain (§4.8) |
+| `weighment.py` | The lifecycle state machine and pending ageing (§4.1, §4.7) |
+
+**Rounding is half-up, never banker's.** Python's `round()` rounds half to
+even, so `round(1236.5)` is 1236. For weights and money that is wrong, and
+wrong asymmetrically. Everything in `calculations.py` uses Decimal with
+ROUND_HALF_UP; money is Decimal throughout (FR-1603).
+
+Phase ordering is set out in `docs/TECH-STACK.md` §11. Two points in it are
+load-bearing:
+- **Phase 0 before features** — packaging failures found late are expensive,
+  and are what produced defect D30.
+- **Phase 3 (print layouts) while reference slips exist** — parity is only
+  verifiable against output from the old app.
 
 ### Blocked work
-**Print parity verification requires reference slips from the predecessor, which do not exist yet.** The old app's licence expires **2026-12-31**, after which it will not launch and the baseline becomes unobtainable. See the `print-parity` skill. Do not consider any layout "done" without an overlay comparison.
+**Print parity verification requires reference slips from the predecessor,
+which do not exist yet.** The old app's licence expires **2026-12-31**, after
+which it will not launch and the baseline becomes unobtainable. See the
+`print-parity` skill. Do not consider any layout "done" without an overlay
+comparison.
 
 ## Conventions
 

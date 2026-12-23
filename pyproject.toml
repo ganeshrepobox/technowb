@@ -117,5 +117,7 @@ source = ["technowb"]
 omit = ["*/ui/*"]   # UI is covered by pytest-qt tests, not line coverage
 
 [tool.coverage.report]
-# core/ holds the business rules. They are the reason this rewrite exists.
-fail_under = 0   # raised to 90 once core/ is implemented -- see CLAUDE.md
+# core/ holds the business rules -- they are the reason this rewrite exists,
+# and the only reason core/ is kept free of Qt, I/O and the database is so
+# they can be tested exhaustively. Phase 1 measured 98%.
+fail_under = 90
