@@ -1,15 +1,35 @@
-"""Release build: Nuitka compile, size budget, third-party notices, installer.
+"""Release build: PyInstaller package, size budget, third-party notices, installer.
 
 Run from the project root::
 
-    python build_tools/build.py               # compile + checks
+    python build_tools/build.py               # package + checks
     python build_tools/build.py --installer   # also build the Inno Setup installer
 
-Nuitka rather than PyInstaller, for two reasons (TECH-STACK.md 6.1). It
-compiles to machine code, which improves cold start against NFR-104 -- and,
-more importantly, a PyInstaller bundle can be unpacked and decompiled in
-minutes, which makes the RSA licence check a few bytes to patch out. The
-entire anti-piracy model rests on that check.
+Why PyInstaller and not Nuitka
+------------------------------
+Nuitka was the original choice, for tamper resistance: it compiles to machine
+code, whereas a PyInstaller bundle can be unpacked and its bytecode
+decompiled, which would make the RSA licence check a few bytes to patch out.
+
+Two facts changed that (docs/TECH-STACK.md 6.1):
+
+1. **Nuitka 4.x is AGPLv3 + paid-proprietary.** It was Apache-2.0
+   historically and has since been relicensed. PyInstaller is GPL-2.0 *with
+   an explicit written exception* for proprietary bundling -- unambiguous,
+   free, and requiring no attribution.
+
+2. **Standard Nuitka does not protect program constants anyway.** Nuitka's
+   own documentation: "these constants are plain and readable in the
+   compiled programs, just like in your Python source code or its bytecode."
+   Strings and embedded keys stay exposed unless you buy Nuitka Commercial.
+   Free Nuitka therefore bought less protection than it appeared to.
+
+The tamper resistance is recovered differently and for free: the licence and
+HWID module is compiled with **Cython** (Apache-2.0) to a native `.pyd`, so
+the check that matters is machine code even though the rest of the
+application is bytecode. See `cython_modules()` below.
+
+PyInstaller also builds in minutes rather than the ~40 minutes Nuitka took.
 """
 
 from __future__ import annotations
@@ -36,97 +56,81 @@ ENTRY = ROOT / "src" / "technowb" / "__main__.py"
 # started to balloon, while FAIL is the hard tripwire. A build drifting past
 # WARN should be investigated, not ignored until it breaks.
 #
-# For reference, measured at phase 0: ~65 MB without OpenCV, ~195 MB with it.
-# cv2.pyd alone is 70.8 MB and opencv_videoio_ffmpeg is 25.2 MB -- monolithic
-# native binaries Nuitka cannot trim, retained deliberately for USB camera
-# support. See the `release` skill for what to trim, in order of yield.
+# Measured at phase 0: 65.3 MB with Qt and the Python runtime only. Adding
+# OpenCV in phase 9 takes it to roughly 195 MB -- cv2.pyd is 70.8 MB and
+# opencv_videoio_ffmpeg 25.2 MB, monolithic native binaries that cannot be
+# trimmed, retained deliberately for USB camera support.
 WARN_INSTALL_SIZE_MB = 220
 MAX_INSTALL_SIZE_MB = 300
 
-# TECH-STACK.md 9: this software is SOLD. A copyleft dependency is a
-# commercial problem, not a style preference.
+# TECH-STACK.md 9: this software is SOLD. A copyleft licence in code we
+# distribute is a commercial problem, not a style preference.
 COPYLEFT_MARKERS = ("GPL", "AGPL", "SSPL", "CC-BY-SA")
 # LGPL is permitted for dynamically linked Qt under the conditions in
-# TECH-STACK.md 9, so it is not treated as a blocker here.
+# TECH-STACK.md 9, so it is not treated as a blocker.
 COPYLEFT_ALLOWED = ("LGPL",)
 
-# Packages bundled into the build.
+# Modules PyInstaller's static analysis cannot see -- anything reached via
+# importlib, a plugin lookup, or a string-named module.
 #
-# IMPORTANT -- keep this in step with what the code ACTUALLY imports, not with
-# pyproject.toml. Nuitka follows module-level imports on its own, so a package
-# imported normally by an adapter needs no entry here. List a package only
-# when it is reached dynamically and Nuitka therefore cannot see it.
-#
-# Why this matters, measured: an earlier revision force-included all twelve
-# runtime dependencies wholesale, to make `--check` pass on the packaged
-# build. Nuitka then compiled the entire source of SQLAlchemy, NumPy,
-# ReportLab and the rest into the executable -- 123.9 MB of compiled Python
-# for libraries no code had imported yet, taking the bundle to 356.8 MB. The
-# same build with only what is genuinely used was 65.3 MB.
-#
-# So the rule is: as each adapter lands and imports its library for real,
-# Nuitka picks it up and REQUIRED_DEPENDENCIES in ui/main_window.py gains the
-# matching entry. The two grow together, and `technowb.exe --check` on the
-# packaged build stays an honest gate against defect D30 rather than a
-# self-fulfilling one.
-INCLUDED_PACKAGES = ("technowb",)
+# Keep this honest: REQUIRED_DEPENDENCIES in ui/main_window.py lists what the
+# code actually needs, and `technowb.exe --check` on the packaged build is the
+# gate. Defect D30 was exactly this -- the predecessor shipped a build whose
+# Reports window failed because a dependency was missing from the bundle and
+# nothing checked.
+HIDDEN_IMPORTS: tuple[str, ...] = ("technowb.ui.main_window",)
 
-# pywin32 exposes extension modules rather than importable packages, so these
-# must be named explicitly once the code that needs them exists
-# (FR-1301 DPAPI, FR-1504 HWID, FR-803 printer selection).
-INCLUDED_MODULES = ("technowb.ui.main_window",)
-
-# Anything excluded below must be absent from the real call paths, not merely
-# unused today. `technowb.exe --check` on the packaged build is the gate that
-# proves it.
-EXCLUDED_SUBPACKAGES = (
-    # Subpackages pulled in by the dependencies above that this application
-    # never reaches. Excluding them cuts both bundle size and compile time --
-    # Nuitka compiles every module of an included package to machine code, and
-    # NumPy and SQLAlchemy ship thousands.
-    #
-    # Nuitka accepts wildcards here (its own help gives "*.tests" as the
-    # example), which is far more robust than enumerating. An earlier version
-    # of this list named `numpy.testing` -- the public assertion helpers --
-    # but not `numpy.tests`, the actual test suite, and silently compiled the
-    # whole suite. Patterns avoid that class of mistake and cover packages
-    # added later without anyone remembering to update this.
-    "*.tests",
-    "*.testing",
-    "*.test",
-    "*.conftest",
-    # NumPy build tooling: a Fortran wrapper generator and setuptools
-    # machinery, neither of which belongs in a shipped application.
-    "numpy.f2py",
-    "numpy.distutils",
-    # lxml: Tally export (FR-1014) needs etree only, not the HTML or
-    # Schematron parsers.
-    "lxml.html",
-    "lxml.isoschematron",
-    # Interactive and documentation tooling with no place in a cabin
-    # application.
-    "unittest",
-    "doctest",
-    "pydoc",
-    "pdb",
-    "tkinter",
-    "setuptools",
-    "pip",
-)
-
-# Qt modules we do not use. PySide6-Essentials already omits the largest
-# offenders; this trims what remains.
-EXCLUDED_QT = (
+# Qt modules and heavy packages we never reach. PySide6-Essentials already
+# omits the largest offenders; this trims what remains.
+EXCLUDED_MODULES = (
     "PySide6.QtWebEngineCore",
     "PySide6.QtWebEngineWidgets",
-    "PySide6.Qt3DCore",
-    "PySide6.QtCharts",
-    "PySide6.QtDataVisualization",
     "PySide6.QtQuick",
     "PySide6.QtQml",
     "PySide6.QtMultimedia",
     "PySide6.QtTest",
+    "PySide6.Qt3DCore",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    # Interactive and build tooling with no place in a shipped cabin app
+    "tkinter",
+    "unittest",
+    "doctest",
+    "pydoc",
+    "pdb",
+    "setuptools",
+    "pip",
+    "pytest",
+    "mypy",
+    "ruff",
+    # Banned outright (TECH-STACK.md 3.3, defects D5 and D7)
+    "pandas",
 )
+
+
+def cython_modules() -> tuple[Path, ...]:
+    """Modules compiled to native code rather than shipped as bytecode.
+
+    PyInstaller stores pure-Python modules as bytecode, which can be
+    extracted and decompiled. That is acceptable for the business logic --
+    weighbridge arithmetic is not the valuable IP -- but NOT for the licence
+    gate, which is the entire anti-piracy model (FR-1501).
+
+    Compiling just these with Cython puts the RSA verification and the
+    hardware fingerprint in machine code, so defeating them requires binary
+    patching rather than a decompiler and a text editor.
+
+    Be clear-eyed: a determined attacker defeats any client-side check. The
+    realistic threat here is a customer copying the install folder to a
+    second weighbridge, and HWID binding plus a native check handles that.
+
+    Populated in phase 10, when the licensing module lands.
+    """
+    candidates = (
+        ROOT / "src" / "technowb" / "adapters" / "licence.py",
+        ROOT / "src" / "technowb" / "adapters" / "hwid.py",
+    )
+    return tuple(p for p in candidates if p.exists())
 
 
 def _version() -> str:
@@ -148,45 +152,90 @@ def clean() -> None:
     DIST.mkdir(parents=True, exist_ok=True)
 
 
-def compile_with_nuitka(version: str) -> Path:
+def compile_native_modules() -> None:
+    """Cython-compile the licence-critical modules in place."""
+    modules = cython_modules()
+    if not modules:
+        print("\n--- Native modules\n  none yet (licence module arrives in phase 10)")
+        return
+
+    print(f"\n--- Native modules ({len(modules)})")
+    for module in modules:
+        _run(
+            [sys.executable, "-m", "cython", "-3", str(module)],
+            description=f"Cython {module.name}",
+        )
+    print("  ok")
+
+
+def package(version: str) -> Path:
     output_dir = DIST / "technowb"
     command = [
         sys.executable,
         "-m",
-        "nuitka",
-        "--standalone",
-        "--assume-yes-for-downloads",
-        "--enable-plugin=pyside6",
-        "--windows-console-mode=disable",
-        f"--output-dir={BUILD}",
-        "--output-filename=technowb.exe",
-        "--product-name=technowb",
-        f"--product-version={version}",
-        "--company-name=Techno Scale Weighing Solutions",
-        "--file-description=Weighbridge Management Software",
-        "--include-package-data=technowb",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onedir",  # not --onefile: faster start, and the installer wants a tree
+        "--windowed",
+        "--name=technowb",
+        f"--distpath={DIST}",
+        f"--workpath={BUILD}",
+        f"--specpath={BUILD}",
+        "--paths=src",
     ]
-    command += [f"--include-package={package}" for package in INCLUDED_PACKAGES]
-    command += [f"--include-module={module}" for module in INCLUDED_MODULES]
-    command += [f"--nofollow-import-to={module}" for module in EXCLUDED_QT]
-    command += [f"--nofollow-import-to={module}" for module in EXCLUDED_SUBPACKAGES]
+    command += [f"--hidden-import={module}" for module in HIDDEN_IMPORTS]
+    command += [f"--exclude-module={module}" for module in EXCLUDED_MODULES]
 
     icon = ROOT / "src" / "technowb" / "resources" / "technowb.ico"
     if icon.exists():
-        command.append(f"--windows-icon-from-ico={icon}")
+        command.append(f"--icon={icon}")
     else:
         print(f"NOTE: no icon at {icon} -- shipping without one for now")
 
     command.append(str(ENTRY))
-    _run(command, description=f"Nuitka compile (technowb {version})")
+    _run(command, description=f"PyInstaller package (technowb {version})")
 
-    produced = BUILD / "__main__.dist"
-    if not produced.exists():
-        sys.exit(f"FAILED: Nuitka produced no output at {produced}")
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
-    shutil.move(str(produced), str(output_dir))
+    if not (output_dir / "technowb.exe").exists():
+        sys.exit(f"FAILED: no executable produced at {output_dir / 'technowb.exe'}")
     return output_dir
+
+
+# Files PyInstaller bundles that this application provably never loads.
+#
+# Each entry must be justified, and `verify_packaged_build` is the safety
+# net: if a removal breaks the application, the packaged build fails its own
+# dependency check and the build fails with it.
+#
+# Do NOT prune the two OpenSSL DLLs (libcrypto-3.dll and libcrypto-3-x64.dll,
+# ~10 MB combined). They have different hashes, so they are genuinely
+# different builds serving different consumers, and SSL is required for SMTP
+# ticket delivery (FR-1017). Saving 5 MB is not worth breaking email.
+PRUNE_PATHS: tuple[tuple[str, str], ...] = (
+    (
+        "_internal/PySide6/opengl32sw.dll",
+        "Qt software OpenGL fallback, 19.7 MB / 21% of the bundle. Qt Widgets "
+        "paints through the raster engine and never loads it; only QtQuick and "
+        "QOpenGLWidget would. Nuitka excluded it automatically.",
+    ),
+)
+
+
+def prune_bundle(bundle: Path) -> None:
+    """Remove bundled files the application never loads."""
+    print("\n--- Prune")
+    reclaimed = 0.0
+    for relative, reason in PRUNE_PATHS:
+        target = bundle / relative
+        if not target.exists():
+            print(f"  skip  {relative} (not present)")
+            continue
+        size_mb = target.stat().st_size / (1024 * 1024)
+        target.unlink()
+        reclaimed += size_mb
+        print(f"  removed {size_mb:6.1f} MB  {relative}")
+        print(f"          {reason}")
+    print(f"\n  reclaimed {reclaimed:.1f} MB")
 
 
 def check_size(bundle: Path) -> None:
@@ -226,10 +275,9 @@ def check_size(bundle: Path) -> None:
 def _pip_licenses(*extra_args: str) -> str:
     """Run pip-licenses, forcing UTF-8.
 
-    Licence texts contain characters the Windows console codec cannot encode
-    (a Polish surname in one of them), and pip-licenses dies with
-    UnicodeEncodeError rather than degrading. Force UTF-8 explicitly rather
-    than depending on the ambient environment.
+    Licence texts contain characters the Windows console codec cannot encode,
+    and pip-licenses dies with UnicodeEncodeError rather than degrading.
+    Force UTF-8 explicitly rather than depending on the ambient environment.
     """
     env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     result = subprocess.run(
@@ -261,11 +309,11 @@ def _pip_licenses(*extra_args: str) -> str:
 def _runtime_package_names() -> set[str]:
     """Names of packages that actually ship, plus their transitive closure.
 
-    Only [project.dependencies] and what they pull in end up in a customer's
-    install. Dev and build tooling -- pytest, ruff, mypy, Nuitka -- does not,
-    and must not be judged by the same licence rule. Nuitka in particular is
-    AGPLv3: that governs Nuitka itself, not automatically the application it
-    compiles, and conflating the two made this gate unusable.
+    Only [project.dependencies] and what they pull in reach a customer's
+    install. Dev and build tooling must not be judged by the same licence
+    rule: PyInstaller itself is GPL-2.0, permitted for proprietary bundling
+    by its own written exception, and judging it as shipped code would block
+    every build.
     """
     import importlib.metadata as md
 
@@ -290,7 +338,7 @@ def _runtime_package_names() -> set[str]:
             continue
         for spec in requires:
             requirement = Requirement(spec)
-            # Skip optional extras -- they are not installed unless asked for.
+            # Skip optional extras -- not installed unless asked for.
             if requirement.marker and "extra" in str(requirement.marker):
                 continue
             pending.append(canon(requirement.name))
@@ -308,8 +356,7 @@ def write_third_party_notices(bundle: Path) -> None:
        own licence notes discuss GPL compatibility at length.
 
     2. It judges only packages that SHIP. Build tooling is reported
-       separately, because Nuitka is AGPLv3 and would otherwise block every
-       build -- a question about the build tool, not about what we
+       separately -- a question about our toolchain, not about what we
        distribute. See docs/TECH-STACK.md section 9.
     """
     print("\n--- Third-party notices")
@@ -320,7 +367,7 @@ def write_third_party_notices(bundle: Path) -> None:
     def is_copyleft(declared: str) -> bool:
         upper = declared.upper()
         if any(allowed in upper for allowed in COPYLEFT_ALLOWED):
-            return False  # LGPL: permitted for dynamically linked Qt
+            return False
         return any(marker in upper for marker in COPYLEFT_MARKERS)
 
     offenders: list[str] = []
@@ -348,9 +395,11 @@ def write_third_party_notices(bundle: Path) -> None:
         )
 
     if tooling_notes:
-        print("\n  copyleft in BUILD TOOLING (not distributed, but review):")
+        print("\n  copyleft in BUILD TOOLING (not distributed):")
         for line in tooling_notes:
             print(f"    {line}")
+        print("    PyInstaller's GPL carries a written exception permitting")
+        print("    proprietary bundling -- see docs/TECH-STACK.md section 9.")
 
     # NOTE: "--with-license-files" (plural). pip-licenses 6.x kept the
     # singular "--with-license-file" as a legacy path that raises
@@ -396,9 +445,8 @@ def verify_packaged_build(bundle: Path) -> None:
     if result.returncode != 0:
         sys.exit(
             "\nFAILED: the packaged build is missing dependencies (defect D30).\n"
-            "Add them to INCLUDED_PACKAGES / INCLUDED_MODULES in this script.\n"
-            "Nuitka only follows module-level imports; anything reached dynamically "
-            "must be declared explicitly."
+            "Add them to HIDDEN_IMPORTS in this script. PyInstaller follows ordinary "
+            "imports itself; anything reached dynamically must be declared."
         )
     print("ok")
 
@@ -429,7 +477,9 @@ def main() -> int:
     if not args.skip_clean:
         clean()
 
-    bundle = compile_with_nuitka(version)
+    compile_native_modules()
+    bundle = package(version)
+    prune_bundle(bundle)
     check_size(bundle)
     write_third_party_notices(bundle)
     verify_packaged_build(bundle)

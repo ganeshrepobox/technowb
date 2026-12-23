@@ -69,7 +69,7 @@ python -m venv .venv
 .venv/Scripts/python -m mypy
 
 # Release
-python build_tools/build.py               # Nuitka compile + size check + notices
+python build_tools/build.py               # PyInstaller package + prune + size + notices
 python build_tools/build.py --installer   # also build the Inno Setup installer
 ```
 
@@ -85,7 +85,7 @@ Use the `release` skill for a real release — it has the full checklist.
 
 ## Current state — Phase 0
 
-Phase 0 of `docs/TECH-STACK.md` §11 is complete: repository, structure, pinned dependencies, CI, Nuitka packaging, Inno Setup installer, and a smoke-test window proving the stack end to end.
+Phase 0 of `docs/TECH-STACK.md` §11 is complete: repository, structure, pinned dependencies, CI, PyInstaller packaging, Inno Setup installer, and a smoke-test window proving the stack end to end. The packaged build measures **73.1 MB** and takes **~100 seconds**.
 
 **Nothing in `core/` is implemented yet.** The next phase is phase 1 — the pure business logic (state machine, calculations, numbering, validation) with full unit tests, built from `REQUIREMENTS.md` §4 and §10.3. No UI.
 

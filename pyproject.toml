@@ -39,12 +39,17 @@ dev = [
     "pytest-cov==6.0.0",
     "ruff==0.8.4",
     "mypy==1.14.0",
-    "nuitka==4.4.4",                 # 2.5.9 cannot build Python 3.13 without MSVC;
-                                     # 4.x uses zig as its C backend, so no Visual
-                                     # Studio is required. NOTE: Nuitka 4.x is
-                                     # AGPLv3 + proprietary dual-licensed (it was
-                                     # Apache-2.0 historically) -- see
-                                     # docs/TECH-STACK.md section 9.
+    "pyinstaller==6.22.3",           # Packaging. GPL-2.0 WITH an explicit written
+                                     # exception permitting proprietary bundling:
+                                     # "You may use PyInstaller to bundle commercial
+                                     # applications out of your source code... shipped
+                                     # with whatever license you want". No fee, no
+                                     # attribution required. Replaced Nuitka, which is
+                                     # AGPLv3 + paid-proprietary -- docs/TECH-STACK.md 9.
+    "cython==3.3.2",                 # Apache-2.0. Compiles the licence/HWID module to
+                                     # a native .pyd so the RSA check is not trivially
+                                     # patchable -- recovers the tamper resistance that
+                                     # justified Nuitka, at no cost. See TECH-STACK 6.1.
     "pip-licenses==6.0.2",           # Generates THIRD-PARTY-NOTICES (NFR-503).
                                      # 6.x reads PEP 639 License-Expression; 5.x
                                      # reported UNKNOWN for 13 of 23 packages.

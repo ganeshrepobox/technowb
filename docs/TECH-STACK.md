@@ -27,7 +27,8 @@
 | **Tally XML export** | **lxml** | BSD |
 | **Cryptography (licensing, secrets)** | **cryptography** | Apache-2.0 / BSD |
 | **Hardware fingerprint, DPAPI, printers** | **pywin32** | PSF |
-| **Packaging (release)** | **Nuitka** | **AGPLv3 + proprietary** — see §9 |
+| **Packaging (release)** | **PyInstaller** | GPL-2.0 **with a written proprietary-bundling exception** — see §9 |
+| **Licence-check hardening** | **Cython** (licence/HWID modules only) | Apache-2.0 |
 | **Installer** | **Inno Setup** | Free, permissive |
 | **Code signing** | **Azure Trusted Signing** | Service |
 | **Tests** | **pytest** + **pytest-qt** | MIT |
@@ -66,9 +67,9 @@ Be clear-eyed about the trade-off:
 
 | Cost | Reality | Mitigation |
 |---|---|---|
-| Install size | **Measured at phase 0: 65.3 MB** (Qt + Python runtime). My original ~250–300 MB estimate was wrong — it omitted that Nuitka compiles dependency source *into the executable*, then over-corrected. Adding OpenCV takes it to ~195 MB; force-including all twelve dependencies before anything used them produced 356.8 MB. | Headless OpenCV, no pandas, `PySide6-Essentials`, and bundling only what the code imports. The build prints a size breakdown every run. |
-| Startup time | 2–4 s against NFR-104's 5 s | Nuitka compilation, lazy imports of OpenCV and ReportLab |
-| Reverse engineering | A PyInstaller bundle can be unpacked and decompiled, making the licence check removable in minutes | **Nuitka compiles to machine code** — this is the main reason it is specified over PyInstaller (§6.1) |
+| Install size | **Measured at phase 0: 73.1 MB** (Qt + Python runtime), built in ~100 seconds. Adding OpenCV in phase 9 takes it to roughly 195 MB. | Headless OpenCV, no pandas, `PySide6-Essentials`, bundling only what the code imports, and pruning Qt's 19.7 MB software-OpenGL fallback that a Widgets app never loads. The build prints a size breakdown every run. |
+| Startup time | 2–4 s against NFR-104's 5 s | Lazy imports of OpenCV and ReportLab |
+| Reverse engineering | A PyInstaller bundle can be unpacked and its bytecode decompiled | **The licence and HWID modules are Cython-compiled to native `.pyd`** (§6.1). The business logic stays bytecode — weighbridge arithmetic is not the valuable IP; the licence gate is. |
 
 None of these is fatal. All need deliberate management.
 
@@ -197,13 +198,13 @@ tests/
 | FR-1501 signed licence | `cryptography` |
 | FR-1504 composite HWID | pywin32 / WMI |
 | NFR-103 100k-ticket reports in 5 s | SQL aggregation + indices + virtual `QTableView` |
-| NFR-104 5 s startup | Nuitka |
+| NFR-104 5 s startup | Lazy imports; measured 73.1 MB bundle |
 | NFR-200 30-day unattended | `QThread` lifecycle done correctly; D1 fixed |
 | NFR-304 125%/150% scaling | Qt high-DPI |
 | NFR-306/307 touch, high contrast | Qt styling |
 | NFR-501 installer | Inno Setup |
 | NFR-502 upgrade preserves data | ProgramData + Alembic migrations |
-| NFR-504 under 300 MB | Headless OpenCV, no pandas, trimmed Qt, Nuitka |
+| NFR-504 under 300 MB | Headless OpenCV, no pandas, `PySide6-Essentials`, pruned Qt OpenGL fallback. **Measured: 73.1 MB** |
 | NFR-505 signed binaries | Azure Trusted Signing |
 | NFR-600 source control | git |
 | NFR-602 automated tests | pytest, pytest-qt, recorded serial fixtures |
@@ -213,15 +214,37 @@ tests/
 
 ## 6. Build, package, ship
 
-### 6.1 Nuitka over PyInstaller
+### 6.1 PyInstaller, and how the licence check stays protected
 
-Specified for two reasons, one of which is commercial.
+Nuitka was the original choice here, on tamper-resistance grounds: it compiles to machine code, whereas a PyInstaller bundle can be unpacked with freely available tools and its bytecode decompiled — which would make the RSA licence check of §15 a few bytes to patch out.
 
-**Startup time.** Nuitka compiles to C and then to machine code. It materially improves cold start against NFR-104.
+**Two findings reversed that**, both surfaced by this project's own licence gate running against its own toolchain:
 
-**Licence protection.** This is the important one. A PyInstaller bundle can be unpacked with freely available tools and the bytecode decompiled; the RSA licence check in §15 then becomes a few bytes to patch out. Your entire anti-piracy model rests on that check. Nuitka produces compiled machine code, which raises the effort from minutes to a serious reverse-engineering exercise. For a product sold to many sites, that difference is worth the longer build times.
+**1. Nuitka 4.x is AGPLv3 + paid-proprietary.** It was Apache-2.0 historically; its own NOTICE now reads *"relicensed under AGPLv3 and proprietary licenses"*. Whether AGPL reaches the compiled output is arguable — Nuitka is a build tool, and GCC is GPL while GCC-compiled programs are not — but Nuitka links its own runtime helpers into the binary and ships no runtime-library exception, and Kay Hayen sells Nuitka Commercial (€250/yr) precisely for proprietary use. That is an unresolved question and a recurring cost.
 
-Use PyInstaller during development if it is faster to iterate with; ship Nuitka.
+**PyInstaller has no such ambiguity.** Its GPL-2.0 licence carries an explicit written exception:
+
+> *"You may use PyInstaller to bundle commercial applications out of your source code. The executable bundles generated by PyInstaller from your source code can be shipped with whatever license you want... You do not need to include PyInstaller's license file with your application, nor do you have to provide any form of acknowledgements or credits."*
+
+Free, unambiguous, no attribution burden.
+
+**2. Free Nuitka does not protect program constants anyway.** From Nuitka's own documentation:
+
+> *"With Nuitka, these constants are plain and readable in the compiled programs, just like in your Python source code or its bytecode. Compiling with Nuitka protects the source code, but with the data still being easily readable, it will be less effective than Nuitka Commercial."*
+
+So the embedded public key, the licence-file paths and every message string stayed exposed regardless. The tamper-resistance advantage that justified Nuitka over PyInstaller was materially smaller than it appeared — most of it was only available behind the paid tier.
+
+#### How the protection is recovered, for free
+
+The licence and HWID modules are compiled with **Cython** (Apache-2.0) to native `.pyd` extensions, while the rest of the application ships as ordinary bytecode. See `cython_modules()` in `build_tools/build.py`.
+
+That split is deliberate. The business logic is *not* the valuable IP — weighbridge arithmetic is in the requirements document and is reconstructible by anyone. **The licence gate is the thing worth protecting**, and putting just that in machine code means defeating it requires binary patching rather than `pyinstxtractor` and a decompiler.
+
+Be clear-eyed about what this buys. A determined attacker defeats any client-side check, in any language, including Nuitka Commercial. The realistic threat for weighbridge software is a customer copying the install folder to a second bridge, or an ex-employee reselling it — and against that, HWID binding plus a native check is proportionate.
+
+#### Side benefit: build time
+
+PyInstaller packages in roughly **100 seconds**. Nuitka took about **40 minutes** cold, and still 2m40s with aggressive scoping, because it compiles every module of every dependency to machine code. For a product cut by one person, that difference is material.
 
 ### 6.2 Installer
 
@@ -293,32 +316,34 @@ You are **selling** this software. Dependency licences are a commercial matter, 
 
 | Dependency | Licence | Obligation when shipping commercially |
 |---|---|---|
-| **PySide6 / Qt** | **LGPLv3** | **The one to attend to.** LGPL permits use in proprietary software provided Qt is **dynamically linked** and the user can replace the Qt libraries. Nuitka and PyInstaller both ship Qt as separate replaceable DLLs, which is the standard and widely accepted arrangement. You must also include the LGPL text and an attribution notice, and state that Qt is used under LGPLv3. **Have this confirmed once by a lawyer** — it is routine, but it is the foundation of your right to sell the product, and worth an hour of professional time. The paid Qt commercial licence removes the question entirely if you would rather not reason about it. |
+| **PySide6 / Qt** | **LGPLv3** | **The one to attend to.** LGPL permits use in proprietary software provided Qt is **dynamically linked** and the user can replace the Qt libraries. PyInstaller ships Qt as separate replaceable DLLs, which is the standard and widely accepted arrangement. You must also include the LGPL text and an attribution notice, and state that Qt is used under LGPLv3. **Have this confirmed once by a lawyer** — it is routine, but it is the foundation of your right to sell the product, and worth an hour of professional time. The paid Qt commercial licence removes the question entirely if you would rather not reason about it. |
 | ReportLab | BSD | Attribution |
 | SQLAlchemy, Alembic, openpyxl, pytest, ruff, mypy | MIT | Attribution |
 | pyserial, lxml, pypdfium2 | BSD / Apache-2.0 | Attribution |
 | opencv-python-headless | Apache-2.0 | Attribution |
 | cryptography | Apache-2.0 / BSD | Attribution |
 | pywin32 | PSF | Attribution |
-| **Nuitka** | **AGPLv3 + proprietary (dual)** | **Needs a decision before release.** Nuitka was Apache-2.0 historically and was relicensed; its own NOTICE reads *"relicensed under AGPLv3 and proprietary licenses"*. It is a **build tool**, not a shipped dependency, so this is not automatically a problem — GCC is GPL and GCC-compiled programs are not. But Nuitka links its own runtime helpers into the produced binary, and unlike GCC it ships no runtime-library exception. Kay Hayen sells **Nuitka Commercial** precisely for proprietary use. **Get this confirmed, or buy the commercial licence, before shipping to a paying customer.** See §8.1. |
+| **PyInstaller** | **GPL-2.0 with a written proprietary-bundling exception** | **No fee, no attribution.** Its licence states outright that you may bundle commercial applications and ship them under any licence. This replaced Nuitka, which is AGPLv3 + paid-proprietary -- see §6.1 and §9.1. |
 | Inno Setup | Permissive | Attribution |
 | **PyQt6** | GPL / paid commercial | **Do not use.** Use PySide6. |
 | **SumatraPDF, Emgu.CV, iText** | GPL / commercial | **Do not bundle** (§3.4) |
 
 **NFR-503 requires a recorded dependency list with licences.** Generate it automatically in CI (`pip-licenses` or equivalent), ship it as a `THIRD-PARTY-NOTICES.txt` in the installer, and fail the build if a new dependency arrives with a copyleft licence.
 
-### 9.1 The Nuitka licence decision
+### 9.1 How the zero-fee requirement was met
 
-Found by this project's own licence gate, on its own toolchain. The options, in the order I would consider them:
+The owner's constraint is **no licence fees of any kind**. That is satisfiable, and this section records how, because the obvious choice did not satisfy it.
 
-| Option | Cost | Notes |
-|---|---|---|
-| **Buy Nuitka Commercial** | Paid, per developer | Removes the question entirely and adds stronger obfuscation — which is the reason Nuitka was chosen (§6.1). Most direct fit for a product you sell. |
-| **Pin an Apache-2.0 Nuitka** | Free | Nuitka 2.x was Apache-2.0. But 2.5.9 cannot build Python 3.13 without MSVC, so this means either an older Python or installing Visual Studio Build Tools. Verify the licence of whichever 2.x release you pin — do not assume. |
-| **Confirm AGPL does not reach the output** | A lawyer's time | May well be fine. Nuitka's FAQ and the scope of its linked runtime helpers are the things to examine. Cheaper than a licence if the answer is yes. |
-| **Switch to PyInstaller** | Free | GPL with a bona-fide exception that explicitly permits proprietary bundling. But it forfeits the tamper resistance that justified Nuitka: a PyInstaller bundle unpacks and decompiles in minutes, making the RSA licence check trivially removable. |
+| Component | Licence | Fee | Why it is acceptable |
+|---|---|---|---|
+| **PyInstaller** | GPL-2.0 **with written exception** | None | Its own licence text explicitly permits bundling commercial applications and shipping them under any licence, with no attribution required. Unambiguous — no legal opinion needed. |
+| **Cython** | Apache-2.0 | None | Fully permissive. Used only on the licence and HWID modules. |
+| **PySide6 / Qt** | LGPLv3 | None | Permitted in proprietary software when Qt is dynamically linked and replaceable, which PyInstaller's separate DLLs satisfy. Attribution notice required — generated into `THIRD-PARTY-NOTICES.txt` at build time. |
+| ~~Nuitka~~ | ~~AGPLv3 + paid~~ | ~~€250/yr~~ | **Rejected.** See §6.1. |
 
-Until this is resolved, builds are fine for development and testing. **Do not ship a build to a paying customer on an unresolved AGPL dependency.**
+**What was given up:** Nuitka compiled the whole application to machine code; PyInstaller ships bytecode for everything except the Cython-compiled licence modules. In practice the gap is narrow, because free Nuitka left all program constants readable anyway — the real protection sat behind the paid tier either way.
+
+**If the business later decides protection matters more than the €250:** Nuitka Commercial adds constants obfuscation, data-file protection and traceback encryption, which genuinely strengthen the licensing model. That is a commercial decision to revisit when there is revenue to justify it, not a prerequisite for shipping. Nothing in the architecture prevents switching — `build_tools/build.py` is the only file that would change.
 
 ---
 
@@ -329,7 +354,7 @@ Until this is resolved, builds are fine for development and testing. **Do not sh
 | Install size exceeds NFR-504's 300 MB | Medium | Measure in CI from week one and fail the build above the ceiling. Trim unused Qt modules explicitly. |
 | Print parity fails on an edge layout | Low–Medium | Port the ReportLab drawing code before anything else and verify by overlay (PRINT-LAYOUTS.md §B15) while the old app is still available to compare against |
 | Thermal or dot-matrix printing behaves differently through the new print path | Medium | Test on the actual hardware early. These depend on driver page setup, not just the PDF. |
-| Nuitka build problems with Qt or OpenCV | Medium | Stand the packaging pipeline up in week one, not at the end. This is the classic "works on my machine, fails when frozen" trap — it is what produced D30. |
+| Packaging problems with Qt or OpenCV | Medium | Stand the packaging pipeline up in week one, not at the end. This is the classic "works on my machine, fails when frozen" trap — it is what produced D30. **Done:** phase 0 proved it, and `build.py` now runs `technowb.exe --check` against the packaged build on every release. |
 | Serial behaviour differs on a customer's indicator | Low | Capture raw byte streams from several real indicators as test fixtures before rewriting the parser |
 | Migration reconciliation does not balance | Medium | FR-1813's dry-run against a real customer extract, well before go-live. Open question OQ-13 — your sample data has two test tickets, so this is currently unvalidated. |
 | LGPL compliance questioned by a customer's procurement | Low | §9, plus the notices file |

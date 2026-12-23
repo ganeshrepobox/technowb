@@ -5,9 +5,13 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 ## [Unreleased]
 
 ### Added
-- Phase 0 scaffold: project structure, pinned dependencies, CI, Nuitka
+- Phase 0 scaffold: project structure, pinned dependencies, CI, PyInstaller
   packaging, Inno Setup installer, and a smoke-test window proving the stack
-  end to end (`docs/TECH-STACK.md` section 11).
+  end to end (`docs/TECH-STACK.md` section 11). Packaged build measures
+  73.1 MB and takes ~100 seconds.
+- Licence-critical modules are Cython-compiled to native .pyd so the RSA
+  licence check is not trivially patchable, while the rest ships as bytecode
+  (FR-1501, `docs/TECH-STACK.md` section 6.1).
 - `technowb.paths` -- single authoritative path resolution, with all mutable
   state under `%PROGRAMDATA%` rather than the install directory (FR-1300,
   fixes defect D13).

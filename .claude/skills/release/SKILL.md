@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a release build of technowb - Nuitka compile, size budget check, third-party notices, Inno Setup installer, code signing and verification. Use when building a release, packaging for a customer, or investigating a packaging failure that only appears in the frozen build.
+description: Cut a release build of technowb - PyInstaller package, prune, size budget, third-party notices, Inno Setup installer, code signing and verification. Use when building a release, packaging for a customer, or investigating a packaging failure that only appears in the frozen build.
 ---
 
 # Cutting a release
@@ -29,10 +29,15 @@ All four must be clean. Then confirm:
 python build_tools/build.py --installer
 ```
 
-This runs, in order: Nuitka compile → size budget check → third-party notices → Inno Setup.
+This runs, in order: Cython native modules → PyInstaller package → prune → size budget → third-party notices → packaged-build verification → Inno Setup. Takes roughly 100 seconds.
 
-### Why Nuitka and not PyInstaller
-Two reasons, and the second is commercial. Nuitka compiles to machine code, which improves cold start against NFR-104 — and, more importantly, **a PyInstaller bundle can be unpacked and decompiled in minutes, making the RSA licence check a few bytes to patch out**. The entire anti-piracy model rests on that check. Use PyInstaller for fast local iteration if you like; never ship it.
+### Why PyInstaller, and how the licence check is still protected
+Nuitka was the original choice for tamper resistance, and was dropped for two reasons (`docs/TECH-STACK.md` §6.1):
+
+1. **Nuitka 4.x is AGPLv3 + paid-proprietary.** PyInstaller is GPL-2.0 *with an explicit written exception* permitting proprietary bundling — free and unambiguous.
+2. **Free Nuitka does not protect program constants anyway.** Per Nuitka's own docs, constants stay "plain and readable in the compiled programs". Embedded keys and strings were exposed regardless.
+
+A PyInstaller bundle *can* be unpacked and its bytecode decompiled. That is accepted for the business logic — weighbridge arithmetic is not the valuable IP — but **not** for the licence gate. The licence and HWID modules are compiled with **Cython** (Apache-2.0) to native `.pyd`, so defeating the RSA check needs binary patching rather than a decompiler. See `cython_modules()` in `build_tools/build.py`.
 
 ### Size budget — NFR-504
 The ceiling is **300 MB** and `build.py` fails the build above it. If you breach it, in order of yield:
@@ -40,7 +45,7 @@ The ceiling is **300 MB** and `build.py` fails the build above it. If you breach
 1. Confirm `opencv-python-headless` is installed, not `opencv-python` (~40 MB and a Qt conflict)
 2. Confirm `PySide6-Essentials`, not full `PySide6` (~80 MB of WebEngine/Charts/3D)
 3. Confirm `pandas` is absent — it is banned, but check (~80 MB with its numpy pull)
-4. Exclude unused Qt modules explicitly in `build.py`
+4. Check `PRUNE_PATHS` in `build.py` — Qt bundles a 19.7 MB software OpenGL fallback that a Widgets app never loads
 
 Do not raise the ceiling to make a build pass. It exists because customers install this over remote links.
 
@@ -87,5 +92,6 @@ That is the D30 class of failure. Check in this order:
 1. **Missing dynamic import.** Anything reached via `importlib`, a plugin lookup or a string-named module is invisible to static analysis. Add it explicitly in `build.py`.
 2. **Missing data file.** Icons, templates and fonts need declaring; they are not picked up automatically.
 3. **Qt plugin conflict.** Almost always `opencv-python` instead of the headless wheel.
+   Also check `PRUNE_PATHS` — a pruned file the app actually needed fails here.
 4. **Path assumption.** Code assuming `__file__` or the current directory. All paths go through `technowb.paths`.
 5. **Qt platform plugin.** `QT_QPA_PLATFORM_PLUGIN_PATH` not resolving inside the bundle.

@@ -77,46 +77,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
 
-      # Nuitka compiles every module of every dependency to machine code. A
-      # cold build is ~40 minutes, and runners start clean every run.
+      # PyInstaller packages in ~100 seconds from cold, so there is nothing
+      # worth caching beyond pip (handled by setup-python above).
       #
-      # Measured on a real build, the Nuitka cache splits as:
-      #   downloads/      2,244 MB  C toolchain (zig), one-time
-      #   zig/            1,052 MB  ditto
-      #   module-cache/       6 MB  Python-level analysis, 951 entries
-      #   C object cache    ABSENT  -- ccache is not installed, so the
-      #                              expensive half is NOT cached
-      #
-      # So only the toolchain and the Python-level analysis are worth
-      # caching, and they are cached separately: the toolchain is large and
-      # changes only with the Nuitka version, while module-cache is tiny and
-      # changes with our code. Caching the whole directory as one 3.3 GB
-      # entry would burn most of the 10 GB repository cache budget and be
-      # slower to restore than it saves.
-      #
-      # TODO: investigate wiring up ccache. `zig cc` is clang-compatible and
-      # ccache supports clang, so the C object cache may be recoverable --
-      # that is where the real time goes. Unverified.
-      - name: Restore Nuitka C toolchain
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/AppData/Local/Nuitka/Nuitka/Cache/downloads
-            ~/AppData/Local/Nuitka/Nuitka/Cache/zig
-          key: nuitka-toolchain-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
-          restore-keys: nuitka-toolchain-${{ runner.os }}-
-
-      - name: Restore Nuitka module cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/AppData/Local/Nuitka/Nuitka/Cache/module-cache
-            ~/AppData/Local/Nuitka/Nuitka/Cache/library_dependencies
-          key: nuitka-modules-${{ runner.os }}-py${{ env.BUILD_PYTHON }}-${{ github.sha }}
-          restore-keys: |
-            nuitka-modules-${{ runner.os }}-py${{ env.BUILD_PYTHON }}-
-            nuitka-modules-${{ runner.os }}-
-
+      # This replaced Nuitka, which took ~40 minutes and whose cache was
+      # mostly a 3.3 GB C toolchain. Nuitka 4.x is also AGPLv3 +
+      # paid-proprietary; PyInstaller's GPL carries an explicit written
+      # exception permitting proprietary bundling. See docs/TECH-STACK.md 6.1.
       - name: Build
         run: python build_tools/build.py
 
