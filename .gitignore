@@ -32,3 +32,6 @@ reference/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Nuitka crash reports
+nuitka-crash-report.xml
