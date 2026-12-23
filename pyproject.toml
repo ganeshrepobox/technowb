@@ -1,0 +1,109 @@
+[project]
+name = "technowb"
+version = "0.1.0"
+description = "Weighbridge management software"
+requires-python = ">=3.12,<3.14"
+license = "LicenseRef-Proprietary"
+
+# Pinned deliberately. This is a product shipped to customer sites; an
+# unpinned dependency that changes behaviour between two customer installs
+# is a support incident nobody can reproduce.
+#
+# Every entry here is justified in docs/TECH-STACK.md section 3.
+# Before adding a dependency, read TECH-STACK.md section 9 (licence
+# compliance) -- this software is SOLD, so a copyleft dependency is a
+# commercial problem, not a style preference.
+dependencies = [
+    "PySide6-Essentials==6.8.2.1",   # Qt 6 UI. LGPLv3 -- see TECH-STACK.md section 9.
+                                     # -Essentials, not the full PySide6: omits
+                                     # WebEngine/Charts/3D we do not use (NFR-504).
+    "SQLAlchemy==2.0.36",            # ORM (FR-1600)
+    "alembic==1.14.0",               # Schema migrations (NFR-502)
+    "reportlab==4.2.5",              # Ticket + report PDFs (FR-800)
+    "pypdfium2==4.30.0",             # Rasterise PDF for printing (FR-803/804)
+    "pyserial==3.5",                 # Weight indicator (FR-500)
+    "opencv-python-headless==4.10.0.84",  # Cameras. HEADLESS is mandatory:
+                                     # the normal wheel bundles its own Qt and
+                                     # conflicts with PySide6 (TECH-STACK.md 3.5)
+    "openpyxl==3.1.5",               # Excel export (FR-1120)
+    "lxml==5.3.0",                   # Tally XML export (FR-1014)
+    "cryptography==44.0.0",          # Licence signature verification (FR-1501)
+    "argon2-cffi==23.1.0",           # Password hashing (FR-1401)
+    "pywin32==308",                  # Printers, DPAPI, WMI/HWID (FR-1301, FR-1504)
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.4",
+    "pytest-qt==4.4.0",
+    "pytest-cov==6.0.0",
+    "ruff==0.8.4",
+    "mypy==1.14.0",
+    "nuitka==2.5.9",
+    "pip-licenses==5.0.0",           # Generates THIRD-PARTY-NOTICES (NFR-503)
+]
+
+[project.scripts]
+technowb = "technowb.__main__:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+technowb = ["resources/*"]
+
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "PTH", "ARG"]
+ignore = [
+    "N818",  # exception names need not end in Error
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG"]           # pytest fixtures look like unused arguments
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"pandas".msg = "Aggregate in SQL, not in Python. See TECH-STACK.md 3.3 (defects D5, D7)."
+"cv2.imshow".msg = "All display goes through Qt. opencv-python-headless has no GUI."
+
+# ---------------------------------------------------------------------------
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+packages = ["technowb"]
+
+# Qt's generated stubs are not strict-clean; do not let that weaken our own code.
+[[tool.mypy.overrides]]
+module = ["PySide6.*", "cv2.*", "serial.*", "win32print.*", "win32api.*", "pypdfium2.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "hardware: requires a physical weight indicator, camera or printer (deselect with -m 'not hardware')",
+    "slow: takes more than a few seconds",
+]
+
+[tool.coverage.run]
+source = ["technowb"]
+omit = ["*/ui/*"]   # UI is covered by pytest-qt tests, not line coverage
+
+[tool.coverage.report]
+# core/ holds the business rules. They are the reason this rewrite exists.
+fail_under = 0   # raised to 90 once core/ is implemented -- see CLAUDE.md

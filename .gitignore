@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build output
+build/
+dist/
+*.spec
+
+# Customer / local data -- must never be committed
+*.db
+*.db-wal
+*.db-shm
+settings.json
+licence/
+*.log
+
+# Reference material copied from the predecessor (may contain customer data
+# and the licence private material). Kept locally, never pushed.
+reference/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

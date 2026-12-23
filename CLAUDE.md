@@ -1,0 +1,105 @@
+# technowb — Weighbridge Management Software
+
+Windows desktop application for a weighbridge (truck scale) cabin. A vehicle is weighed, the load is calculated, and a slip is printed for the driver. Sold as a licensed product to many weighbridge operators. Runs **fully offline** on a single PC and talks to a serial weight indicator, two cameras and a printer.
+
+This is a **rewrite** of a working-but-fragile predecessor. Read `docs/` before writing code.
+
+## The specification lives in docs/ — it is not optional reading
+
+| Document | When you need it |
+|---|---|
+| `docs/REQUIREMENTS.md` | **The specification.** 285 numbered requirements. The only document binding on *what to build*. |
+| `docs/TECH-STACK.md` | Library choices and why, architecture layering, packaging, **licence compliance**. |
+| `docs/AS-IS-BEHAVIOUR.md` | What the old app did: data schemas for migration, serial framing rules, and the **30-defect register**. |
+| `docs/PRINT-LAYOUTS.md` | Ticket geometry. Binding for print parity. |
+
+Before implementing anything, read the relevant `REQUIREMENTS.md` section in full. Do not infer requirements from the code — the code is derived from the document, never the reverse.
+
+## Non-negotiable rules
+
+### 1. Traceability
+Every behaviour traces to a requirement ID. Reference the ID in the test name, the commit message, and a comment where the rule is non-obvious:
+
+```python
+def test_net_weight_is_rounded_not_truncated() -> None:
+    """BR-415: 1234.9 kg rounds to 1235, not 1234."""
+```
+
+IDs are `FR-nnn` (functional), `NFR-nnn` (non-functional), `BR-nnn` (business rule). `Dnn` refers to the defect register in `AS-IS-BEHAVIOUR.md` §A9; `Knn` to the keep-list in §A10.
+
+### 2. Layering — `core/` is sacred
+```
+core/      pure Python. NO Qt, NO I/O, NO database, NO network. Business rules only.
+ports/     abstract interfaces core depends on.
+adapters/  concrete implementations of ports (serial, camera, printer, db, pdf).
+services/  orchestration across ports.
+ui/        PySide6 only.
+```
+
+**`core/` must not import from `adapters/`, `services/` or `ui/`.** This is enforced by a test. It is the reason every calculation rule is testable without hardware, which is what NFR-602 demands. The predecessor mixed UI, logic and hardware I/O in one 125 KB file, which is why nothing in it could be tested.
+
+### 3. Never reproduce these
+The predecessor's defect register has 30 entries. These are the ones a new implementation is most likely to recreate:
+
+- **Never name a thread's stop flag `_stop`** on a class deriving from `threading.Thread` or `QThread`. It shadows `Thread._stop()` and every `join()` raises `TypeError: 'Event' object is not callable`. This single bug produced **98.5% of the old app's log volume** (D1, FR-525).
+- **Never use `pandas`.** Aggregate in SQL. Pulling rows into Python to sum them is what made the old reports unusable (D5, D7). Banned in `pyproject.toml`.
+- **Never use `opencv-python`** — only `opencv-python-headless`. The normal wheel bundles its own Qt and conflicts with PySide6 in ways that are miserable to diagnose (TECH-STACK.md §3.5).
+- **Never write mutable data into the install directory.** All of it goes under `%PROGRAMDATA%\technowb\` via `technowb.paths` (D13, FR-1300).
+- **Never handle corruption silently.** The old app renamed a corrupt file `.corrupt` and carried on with defaults — silent data loss (D11, FR-1606).
+- **Never store a secret in plain text.** DPAPI via `pywin32` (D14, FR-1301).
+- **Never print with `os.startfile(pdf, "print")`.** It cannot select a printer or set a copy count (FR-803/804).
+- **Never truncate a weight with `int()`.** Round it. The old app truncated at four places, biasing every weight down by up to 1 kg (BR-415).
+
+### 4. Licence compliance — this software is sold
+Before adding **any** dependency, read `docs/TECH-STACK.md` §9. A GPL or AGPL dependency is a commercial problem, not a style preference. Specifically banned: **PyQt6** (use PySide6), **SumatraPDF**, **Emgu.CV**, **iText**.
+
+## Commands
+
+```bash
+# Setup (once)
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[dev]"
+
+# Day to day
+.venv/Scripts/python -m technowb          # run the app
+.venv/Scripts/python -m pytest            # all tests
+.venv/Scripts/python -m pytest -m "not hardware"   # CI subset
+.venv/Scripts/python -m ruff check . --fix
+.venv/Scripts/python -m ruff format .
+.venv/Scripts/python -m mypy
+
+# Release
+python build_tools/build.py               # Nuitka compile + size check + notices
+python build_tools/build.py --installer   # also build the Inno Setup installer
+```
+
+Use the `release` skill for a real release — it has the full checklist.
+
+## Available skills
+
+| Skill | Use when |
+|---|---|
+| `print-parity` | Porting or changing any of the eight ticket layouts. Exacting, repeated eight times, easy to get wrong. |
+| `release` | Cutting a release build. Multi-step, and skipping a step ships a broken installer. |
+| `add-migration` | Any database schema change. NFR-502 (upgrades preserve customer data) depends on getting this right every time. |
+
+## Current state — Phase 0
+
+Phase 0 of `docs/TECH-STACK.md` §11 is complete: repository, structure, pinned dependencies, CI, Nuitka packaging, Inno Setup installer, and a smoke-test window proving the stack end to end.
+
+**Nothing in `core/` is implemented yet.** The next phase is phase 1 — the pure business logic (state machine, calculations, numbering, validation) with full unit tests, built from `REQUIREMENTS.md` §4 and §10.3. No UI.
+
+Phase ordering matters and is set out in `docs/TECH-STACK.md` §11. Two points in it are load-bearing:
+- **Phase 0 before features** — packaging failures found late are expensive, and are what produced defect D30.
+- **Phase 3 (print layouts) while reference slips exist** — parity is only verifiable against output from the old app.
+
+### Blocked work
+**Print parity verification requires reference slips from the predecessor, which do not exist yet.** The old app's licence expires **2026-12-31**, after which it will not launch and the baseline becomes unobtainable. See the `print-parity` skill. Do not consider any layout "done" without an overlay comparison.
+
+## Conventions
+
+- Python 3.12–3.13. Full type annotations; `mypy --strict` must pass.
+- `ruff` for lint and format. Line length 100.
+- Commit messages: `FR-407: void stale pending tickets with a reason`.
+- Tests mirror the source tree. `tests/unit/` must not touch hardware, the database or Qt.
+- Log with the stdlib `logging` module and **rate-limit repeated faults** (NFR-702). The audit log (FR-1209) is a database table, never a log file — they serve different purposes and must not be conflated.
