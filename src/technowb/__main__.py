@@ -62,15 +62,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         from technowb.ui.main_window import check_dependencies
 
-        report = check_dependencies()
-        print(f"technowb {__version__}")
+        report, missing_required = check_dependencies()
+        origin = "packaged" if paths.is_frozen() else "source"
+        print(f"technowb {__version__}  ({origin})")
         print(f"data root: {paths.data_root()}")
         print("\n".join(report))
-        failed = [line for line in report if "FAIL" in line]
-        if failed:
-            log.error("dependency check failed: %d missing", len(failed))
+        if missing_required:
+            log.error("dependency check failed: %d required missing", missing_required)
+            print(f"\nFAILED: {missing_required} required dependencies missing from this build.")
             return 1
         log.info("dependency check passed")
+        print("\nok -- all required dependencies present")
         return 0
 
     try:

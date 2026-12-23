@@ -2,7 +2,8 @@
 
 This exists to prove the packaged build works end to end -- Qt loads, its
 platform plugin resolves inside the Nuitka bundle, the data tree is created
-outside the install directory, and every pinned dependency imports.
+outside the install directory, and the dependencies the code actually
+uses are present.
 
 It is NOT the application. Phase 5 replaces it with the real weighment
 screen. Until then it is the thing `build_tools/build.py` and the `release`
@@ -28,38 +29,78 @@ from PySide6.QtWidgets import (
 
 from technowb import __version__, paths
 
-# Every pinned runtime dependency, checked at startup rather than at the
-# moment a user first opens the feature that needs it. Defect D30 was exactly
-# this: a dependency missing from the bundle, so the Reports window failed
-# while the rest of the application worked.
-_RUNTIME_DEPENDENCIES: tuple[tuple[str, str], ...] = (
-    ("PySide6", "UI"),
-    ("sqlalchemy", "database"),
-    ("alembic", "schema migrations"),
-    ("reportlab", "ticket and report PDFs"),
-    ("pypdfium2", "printing"),
-    ("serial", "weight indicator"),
-    ("cv2", "cameras"),
-    ("openpyxl", "Excel export"),
-    ("lxml", "Tally export"),
-    ("cryptography", "licence verification"),
-    ("argon2", "password hashing"),
-    ("win32print", "printer selection"),
+# Dependencies the code genuinely imports today, and which MUST therefore be
+# present in a packaged build. `--check` fails if any is missing.
+#
+# This list grows one phase at a time, in step with INCLUDED_PACKAGES in
+# build_tools/build.py. When an adapter lands and imports its library for
+# real, it moves from PLANNED_DEPENDENCIES to here.
+#
+# Keeping the two honest is what makes `technowb.exe --check` a real gate
+# against defect D30 -- the predecessor shipped a build whose Reports window
+# failed while everything else worked, because a dependency was missing from
+# the bundle and nothing checked.
+REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (("PySide6", "UI"),)
+
+# Declared in pyproject.toml for phases still to come. Reported for
+# visibility, but their absence from a packaged build is expected and is not
+# a failure -- no code imports them yet, so Nuitka correctly leaves them out.
+#
+# Bundling these before anything uses them cost 123.9 MB of compiled Python
+# and took the bundle from 65.3 MB to 356.8 MB. Measured, not theorised.
+PLANNED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
+    ("sqlalchemy", "database -- phase 2"),
+    ("alembic", "schema migrations -- phase 2"),
+    ("reportlab", "ticket and report PDFs -- phase 3"),
+    ("serial", "weight indicator -- phase 4"),
+    ("cv2", "cameras -- phase 9"),
+    ("pypdfium2", "printing -- phase 9"),
+    ("win32print", "printer selection -- phase 9"),
+    ("openpyxl", "Excel export -- phase 7"),
+    ("lxml", "Tally export -- phase 8"),
+    ("cryptography", "licence verification -- phase 10"),
+    ("argon2", "password hashing -- phase 6"),
 )
 
 
-def check_dependencies() -> list[str]:
-    """Import every runtime dependency. Returns one report line each."""
+def _probe(module_name: str) -> tuple[bool, str]:
+    """Import one module. Returns (present, version-or-error)."""
+    try:
+        module = import_module(module_name)
+    except ImportError as exc:
+        return False, str(exc)
+    version = getattr(module, "__version__", "") or getattr(module, "VERSION", "")
+    return True, str(version)
+
+
+def check_dependencies() -> tuple[list[str], int]:
+    """Probe every dependency.
+
+    Returns the report lines and the number of REQUIRED dependencies that are
+    missing. A PLANNED dependency being absent from a packaged build is
+    expected -- no code imports it yet -- so it is reported but never counted
+    as a failure.
+    """
     lines: list[str] = []
-    for module_name, purpose in _RUNTIME_DEPENDENCIES:
-        try:
-            module = import_module(module_name)
-        except ImportError as exc:
-            lines.append(f"  FAIL  {module_name:<14} ({purpose}) -- {exc}")
+    missing_required = 0
+
+    lines.append("  required (must be in the packaged build):")
+    for module_name, purpose in REQUIRED_DEPENDENCIES:
+        present, detail = _probe(module_name)
+        if present:
+            lines.append(f"    ok    {module_name:<14} {detail}")
         else:
-            version = getattr(module, "__version__", "") or getattr(module, "VERSION", "")
-            lines.append(f"  ok    {module_name:<14} {version}")
-    return lines
+            missing_required += 1
+            lines.append(f"    FAIL  {module_name:<14} ({purpose}) -- {detail}")
+
+    lines.append("")
+    lines.append("  planned (declared for later phases, absence expected):")
+    for module_name, purpose in PLANNED_DEPENDENCIES:
+        present, detail = _probe(module_name)
+        marker = "present" if present else "not yet bundled"
+        lines.append(f"    {marker:<16} {module_name:<14} {purpose}")
+
+    return lines, missing_required
 
 
 def _environment_report() -> str:
@@ -77,7 +118,7 @@ def _environment_report() -> str:
         f"  logs        {paths.logs_dir()}",
         "",
         "Runtime dependencies",
-        *check_dependencies(),
+        *check_dependencies()[0],
     ]
     return "\n".join(lines)
 
@@ -95,7 +136,7 @@ class MainWindow(QMainWindow):
 
         subheading = QLabel(
             "Phase 0 scaffold. Confirms Qt loads, paths resolve outside the "
-            "install directory, and every pinned dependency imports."
+            "install directory, and required dependencies are bundled."
         )
         subheading.setWordWrap(True)
         subheading.setStyleSheet("color: #555; padding-bottom: 8px;")

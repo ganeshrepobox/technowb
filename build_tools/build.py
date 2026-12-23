@@ -28,9 +28,18 @@ DIST = ROOT / "dist"
 BUILD = ROOT / "build"
 ENTRY = ROOT / "src" / "technowb" / "__main__.py"
 
-# NFR-504. Customers install this over remote links; the ceiling is not
-# decoration. Do not raise it to make a build pass -- see the `release` skill
-# for what to trim, in order of yield.
+# NFR-504. The product is installed on every customer's cabin PC, often over
+# a remote link, so size is a deployment cost -- not decoration.
+#
+# Two thresholds rather than one: WARN gives early signal that something has
+# started to balloon, while FAIL is the hard tripwire. A build drifting past
+# WARN should be investigated, not ignored until it breaks.
+#
+# For reference, measured at phase 0: ~65 MB without OpenCV, ~195 MB with it.
+# cv2.pyd alone is 70.8 MB and opencv_videoio_ffmpeg is 25.2 MB -- monolithic
+# native binaries Nuitka cannot trim, retained deliberately for USB camera
+# support. See the `release` skill for what to trim, in order of yield.
+WARN_INSTALL_SIZE_MB = 220
 MAX_INSTALL_SIZE_MB = 300
 
 # TECH-STACK.md 9: this software is SOLD. A copyleft dependency is a
@@ -40,44 +49,68 @@ COPYLEFT_MARKERS = ("GPL", "AGPL", "SSPL", "CC-BY-SA")
 # TECH-STACK.md 9, so it is not treated as a blocker here.
 COPYLEFT_ALLOWED = ("LGPL",)
 
-# Every runtime dependency, declared explicitly.
+# Packages bundled into the build.
 #
-# Nuitka's static analysis only follows module-level imports. Anything reached
-# dynamically -- `import_module(name)`, a plugin lookup, a string-named module
-# -- is invisible to it and silently omitted from the bundle.
+# IMPORTANT -- keep this in step with what the code ACTUALLY imports, not with
+# pyproject.toml. Nuitka follows module-level imports on its own, so a package
+# imported normally by an adapter needs no entry here. List a package only
+# when it is reached dynamically and Nuitka therefore cannot see it.
 #
-# This list is not belt-and-braces. On the first packaged build of this project
-# it was missing, and 11 of these 12 dependencies were absent from the bundle:
-# the application launched, the window rendered, and every feature would have
-# failed at runtime. That is defect D30 exactly -- the predecessor shipped a
-# build in which the Reports window failed while everything else worked.
+# Why this matters, measured: an earlier revision force-included all twelve
+# runtime dependencies wholesale, to make `--check` pass on the packaged
+# build. Nuitka then compiled the entire source of SQLAlchemy, NumPy,
+# ReportLab and the rest into the executable -- 123.9 MB of compiled Python
+# for libraries no code had imported yet, taking the bundle to 356.8 MB. The
+# same build with only what is genuinely used was 65.3 MB.
 #
-# Keep this in step with [project.dependencies] in pyproject.toml. CI runs
-# `technowb.exe --check` against the packaged build to enforce it.
-INCLUDED_PACKAGES = (
-    "technowb",
-    "sqlalchemy",
-    "alembic",
-    "reportlab",
-    "pypdfium2",
-    "serial",
-    "cv2",
-    "numpy",  # required by cv2
-    "openpyxl",
-    "lxml",
-    "cryptography",
-    "argon2",
-)
+# So the rule is: as each adapter lands and imports its library for real,
+# Nuitka picks it up and REQUIRED_DEPENDENCIES in ui/main_window.py gains the
+# matching entry. The two grow together, and `technowb.exe --check` on the
+# packaged build stays an honest gate against defect D30 rather than a
+# self-fulfilling one.
+INCLUDED_PACKAGES = ("technowb",)
 
-# pywin32 exposes extension modules rather than a package (FR-1301 DPAPI,
-# FR-1504 HWID, FR-803 printer selection).
-INCLUDED_MODULES = (
-    "technowb.ui.main_window",
-    "win32print",
-    "win32api",
-    "win32crypt",
-    "win32com",
-    "pythoncom",
+# pywin32 exposes extension modules rather than importable packages, so these
+# must be named explicitly once the code that needs them exists
+# (FR-1301 DPAPI, FR-1504 HWID, FR-803 printer selection).
+INCLUDED_MODULES = ("technowb.ui.main_window",)
+
+# Anything excluded below must be absent from the real call paths, not merely
+# unused today. `technowb.exe --check` on the packaged build is the gate that
+# proves it.
+EXCLUDED_SUBPACKAGES = (
+    # Subpackages pulled in by the dependencies above that this application
+    # never reaches. Excluding them cuts both bundle size and compile time --
+    # Nuitka compiles every module of an included package to machine code, and
+    # NumPy and SQLAlchemy ship thousands.
+    #
+    # Nuitka accepts wildcards here (its own help gives "*.tests" as the
+    # example), which is far more robust than enumerating. An earlier version
+    # of this list named `numpy.testing` -- the public assertion helpers --
+    # but not `numpy.tests`, the actual test suite, and silently compiled the
+    # whole suite. Patterns avoid that class of mistake and cover packages
+    # added later without anyone remembering to update this.
+    "*.tests",
+    "*.testing",
+    "*.test",
+    "*.conftest",
+    # NumPy build tooling: a Fortran wrapper generator and setuptools
+    # machinery, neither of which belongs in a shipped application.
+    "numpy.f2py",
+    "numpy.distutils",
+    # lxml: Tally export (FR-1014) needs etree only, not the HTML or
+    # Schematron parsers.
+    "lxml.html",
+    "lxml.isoschematron",
+    # Interactive and documentation tooling with no place in a cabin
+    # application.
+    "unittest",
+    "doctest",
+    "pydoc",
+    "pdb",
+    "tkinter",
+    "setuptools",
+    "pip",
 )
 
 # Qt modules we do not use. PySide6-Essentials already omits the largest
@@ -135,6 +168,7 @@ def compile_with_nuitka(version: str) -> Path:
     command += [f"--include-package={package}" for package in INCLUDED_PACKAGES]
     command += [f"--include-module={module}" for module in INCLUDED_MODULES]
     command += [f"--nofollow-import-to={module}" for module in EXCLUDED_QT]
+    command += [f"--nofollow-import-to={module}" for module in EXCLUDED_SUBPACKAGES]
 
     icon = ROOT / "src" / "technowb" / "resources" / "technowb.ico"
     if icon.exists():
@@ -155,24 +189,37 @@ def compile_with_nuitka(version: str) -> Path:
 
 
 def check_size(bundle: Path) -> None:
-    total_bytes = sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file())
-    total_mb = total_bytes / (1024 * 1024)
-    print(f"\n--- Size budget\nbundle: {total_mb:.1f} MB (ceiling {MAX_INSTALL_SIZE_MB} MB)")
+    """Report the bundle size and what is driving it, on every build.
+
+    The breakdown prints unconditionally, not only on failure. Size is a
+    deployment cost paid by every customer on every install, and a figure
+    nobody looks at until a gate trips is a figure that quietly drifts.
+    """
+    files = [p for p in bundle.rglob("*") if p.is_file()]
+    total_mb = sum(p.stat().st_size for p in files) / (1024 * 1024)
+
+    print(f"\n--- Size\nbundle: {total_mb:.1f} MB  ({len(files)} files)")
+
+    print("\n  largest contributors:")
+    for path in sorted(files, key=lambda p: p.stat().st_size, reverse=True)[:10]:
+        size_mb = path.stat().st_size / (1024 * 1024)
+        share = (size_mb / total_mb * 100) if total_mb else 0.0
+        print(f"    {size_mb:7.1f} MB  {share:4.1f}%  {path.relative_to(bundle)}")
 
     if total_mb > MAX_INSTALL_SIZE_MB:
-        largest = sorted(
-            (p for p in bundle.rglob("*") if p.is_file()),
-            key=lambda p: p.stat().st_size,
-            reverse=True,
-        )[:15]
-        print("\nLargest files:")
-        for path in largest:
-            print(f"  {path.stat().st_size / (1024 * 1024):7.1f} MB  {path.relative_to(bundle)}")
         sys.exit(
-            f"\nFAILED: bundle is {total_mb:.1f} MB, over the {MAX_INSTALL_SIZE_MB} MB ceiling "
-            "(NFR-504). See the `release` skill for what to trim. Do not raise the ceiling."
+            f"\nFAILED: bundle is {total_mb:.1f} MB, over the {MAX_INSTALL_SIZE_MB} MB "
+            "ceiling (NFR-504). See the `release` skill for what to trim, in order of "
+            "yield. Do not raise the ceiling to make a build pass."
         )
-    print("ok")
+
+    if total_mb > WARN_INSTALL_SIZE_MB:
+        print(
+            f"\n  WARNING: past the {WARN_INSTALL_SIZE_MB} MB advisory threshold "
+            f"(ceiling {MAX_INSTALL_SIZE_MB} MB). Check what grew."
+        )
+    else:
+        print(f"\n  ok -- within the {WARN_INSTALL_SIZE_MB} MB advisory threshold")
 
 
 def write_third_party_notices(bundle: Path) -> None:
