@@ -50,7 +50,30 @@ def window(qtbot: QtBot, context: AppContext) -> Iterator[MainWindow]:
 
 
 def test_the_window_opens_with_the_weighment_screen(window: MainWindow) -> None:
-    assert window.centralWidget() is window.weighment
+    """In a demonstration the camera tiles sit beside it, so the weighment
+    screen is inside a container rather than being the central widget
+    itself."""
+    assert window.weighment.isAncestorOf(window.weighment.form)
+    assert window.weighment.parentWidget() is window.centralWidget()
+
+
+def test_a_demonstration_gets_simulated_cameras(window: MainWindow) -> None:
+    """FR-527's reason applied to cameras: a prospect being shown the cabin
+    screen must not be looking at two black rectangles. Every frame they
+    produce says SIMULATED, so a demonstration image can never be mistaken
+    for evidence."""
+    assert [camera.number for camera in window.cameras.cameras] == [1, 2]
+    assert all("simulated" in camera.description for camera in window.cameras.cameras)
+
+
+def test_closing_releases_the_cameras(qtbot: QtBot, context: AppContext) -> None:
+    """NFR-200: a camera thread left running holds a socket and a decoder
+    for the life of the process."""
+    win = MainWindow(context, _session(Role.ADMIN), simulated=True)
+    qtbot.addWidget(win)
+    cameras = list(win.cameras.cameras)
+    win.close()
+    assert all(camera.is_open is False for camera in cameras)
 
 
 def test_the_signed_in_user_is_always_visible(window: MainWindow) -> None:

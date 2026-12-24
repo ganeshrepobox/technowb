@@ -22,6 +22,7 @@ hazard even with the silent reset fixed.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -42,13 +43,16 @@ from technowb.adapters.db.repositories import (
 )
 from technowb.adapters.db.ticket_repository import TicketRepository
 from technowb.adapters.dpapi_secrets import DpapiSecretProtector, dpapi_available
+from technowb.core.camera_source import CameraSource, resolve_camera_source
 from technowb.core.numbering import NumberingError, TicketNumberFormat
 from technowb.core.permissions import Role
 from technowb.core.settings_registry import SettingGroup, group_specs
 from technowb.core.stability import StabilityConfig
 from technowb.core.types import GstTreatment
 from technowb.core.validation import WeightLimits
+from technowb.ports.camera import Camera
 from technowb.ports.printer import PrintTarget
+from technowb.ports.secrets import SecretProtectionUnavailable
 from technowb.services.audit import AuditEvent, AuditTrail
 from technowb.services.auth import (
     AuthenticationError,
@@ -59,6 +63,7 @@ from technowb.services.auth import (
     needs_rehash,
 )
 from technowb.services.backup_service import BackupRecord, BackupService
+from technowb.services.photo_service import PhotoService
 from technowb.services.settings_service import SettingsService
 from technowb.services.ticket_service import MasterPolicy, TicketService
 from technowb.services.user_service import UserService
@@ -329,6 +334,82 @@ class AppContext:
             return None
         self.db.commit()
         return record
+
+    # --------------------------------------------------------- cameras
+
+    def camera_sources(self) -> dict[int, CameraSource]:
+        """The configured cameras, resolved -- FR-815, FR-820.
+
+        The password is decrypted here and nowhere else above it. A site
+        whose DPAPI blob cannot be read (the database was copied from
+        another machine) gets a camera without credentials rather than a
+        refusal to start, and the log says why.
+        """
+        if not self.settings.flag("cameras.enabled"):
+            return {}
+        sources: dict[int, CameraSource] = {}
+        for number, word in ((1, "one"), (2, "two")):
+            source = resolve_camera_source(
+                self.settings.text(f"cameras.{word}.source"),
+                username=self.settings.text(f"cameras.{word}.username"),
+                password=self._camera_password(word),
+            )
+            if source.is_configured:
+                sources[number] = source
+        return sources
+
+    def _camera_password(self, word: str) -> str:
+        key = f"cameras.{word}.password"
+        if not self.settings.has_secret(key):
+            return ""
+        try:
+            return self.settings.secret(key)
+        except SecretProtectionUnavailable:
+            log.warning(
+                "the stored password for %s cannot be read on this machine; "
+                "re-enter it in Settings",
+                key,
+            )
+            return ""
+
+    def open_cameras(self) -> list[Camera]:
+        """Open every configured camera. Never raises -- FR-815.
+
+        Called once, by the window that shows the previews, because a camera
+        is a long-lived connection: opening one per save would cost five
+        seconds of RTSP handshake at the worst possible moment.
+        """
+        sources = self.camera_sources()
+        if not sources:
+            return []
+        from technowb.adapters.opencv_camera import OpenCvCamera
+
+        cameras: list[Camera] = []
+        for number, source in sorted(sources.items()):
+            camera = OpenCvCamera(
+                number,
+                source,
+                jpeg_quality=self.settings.integer("cameras.image_quality"),
+                preview_width_px=self.settings.integer("cameras.preview_width_px"),
+            )
+            try:
+                camera.open()
+            except Exception:
+                log.exception("camera %s could not be opened", number)
+            cameras.append(camera)
+        return cameras
+
+    def photo_service(self, cameras: Sequence[Camera]) -> PhotoService:
+        """FR-816. Empty when capture-on-save is off, so the service exists
+        and records nothing rather than the caller having to remember."""
+        capturing = cameras if self.settings.flag("cameras.capture_on_save") else ()
+        return PhotoService(
+            cameras=capturing,
+            photos_dir=paths.photos_dir(),
+            data_root=paths.data_root(),
+            retention_days=self.settings.integer("cameras.retention_days"),
+            now=_now,
+        )
 
     def ticket_service(self) -> TicketService:
         """Built per call, so a settings change takes effect on the next

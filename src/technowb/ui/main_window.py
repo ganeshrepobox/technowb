@@ -24,6 +24,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -35,11 +36,13 @@ from PySide6.QtWidgets import (
 from technowb import __version__, paths
 from technowb.app_context import AppContext, open_context
 from technowb.core.permissions import Capability
+from technowb.ports.camera import Camera
 from technowb.services.auth import Session
 from technowb.services.weighment_save import WeighmentSaver
 from technowb.services.weighment_service import PendingTicket, WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
 from technowb.ui.backup_dialog import BackupDialog
+from technowb.ui.camera_panel import CameraPanel
 from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
 from technowb.ui.reports_window import ReportsWindow
@@ -80,6 +83,15 @@ REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
     ("pypdfium2", "rendering the slip for printing"),
     ("win32print", "printer selection"),
     ("PIL", "blitting the slip onto the printer"),
+    # v1.0 item 2.2. adapters/report_exports imports it *inside* the Excel
+    # export function, so it was still listed as planned long after the
+    # export shipped -- a packaged build with no openpyxl would have failed
+    # at the Export button and `--check` would have passed. Defect D30's
+    # exact shape, caught the second time by the same list.
+    ("openpyxl", "Excel export"),
+    # v1.0 item 2.4. Imported lazily by adapters/opencv_camera, for the same
+    # reason: a site with no cameras should not pay for loading it.
+    ("cv2", "cameras"),
 )
 
 # Declared in pyproject.toml for phases still to come. Reported for
@@ -89,10 +101,9 @@ REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
 # Bundling these before anything uses them cost 123.9 MB of compiled Python
 # and took the bundle from 65.3 MB to 356.8 MB. Measured, not theorised.
 PLANNED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
-    ("cv2", "cameras -- phase 9"),
-    ("openpyxl", "Excel export -- phase 7"),
-    ("lxml", "Tally export -- phase 8"),
-    ("cryptography", "licence verification -- phase 10"),
+    # Both out of v1.0 scope (docs/V1-SCOPE.md), so neither is imported yet.
+    ("lxml", "Tally export -- out of v1.0 scope"),
+    ("cryptography", "licence verification -- out of v1.0 scope"),
 )
 
 
@@ -180,6 +191,47 @@ def _environment_report() -> str:
     return "\n".join(lines)
 
 
+def _cameras_for(context: AppContext, *, simulated: bool) -> list[Camera]:
+    """The site's cameras, or simulated ones in a demonstration.
+
+    `--simulate` exists so the product can be shown to a prospect and tested
+    in CI with no hardware (FR-527). A demonstration with a live weight and
+    two black rectangles makes the cameras look broken, so when nothing is
+    configured the simulator supplies a pair -- and every image it produces
+    is stamped SIMULATED so it can never be mistaken for evidence.
+    """
+    configured = context.open_cameras()
+    if configured or not simulated:
+        return configured
+    from technowb.adapters.fake_camera import FakeCamera
+
+    cameras: list[Camera] = [FakeCamera(1), FakeCamera(2)]
+    for camera in cameras:
+        camera.open()
+    return cameras
+
+
+def _with_cameras(weighment: QWidget, cameras: CameraPanel) -> QWidget:
+    """The weighment screen, with the camera tiles beside it.
+
+    A site with no camera gets the weighment screen alone and the full
+    width: NFR-304 asks the window to work on a 1366x768 cabin PC, and
+    giving a third of that to an empty panel would be a poor trade.
+    """
+    if not cameras.cameras:
+        # Left alive but unparented rather than deleted: the window keeps a
+        # reference to it, and a deleted C++ object behind a live Python
+        # attribute is a crash waiting for the next `self.cameras` call.
+        return weighment
+    container = QWidget()
+    layout = QHBoxLayout()
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(weighment, 1)
+    layout.addWidget(cameras)
+    container.setLayout(layout)
+    return container
+
+
 class MainWindow(QMainWindow):
     """The application window. Hosts the weighment screen."""
 
@@ -231,7 +283,12 @@ class MainWindow(QMainWindow):
         # NOT `self.screen` -- QWidget.screen() already exists and returns a
         # QScreen, so assigning over it shadows a Qt method.
         self.weighment = WeighmentScreen(self._service)
-        self.setCentralWidget(self.weighment)
+        # FR-815: the cameras are opened once, here, and live as long as the
+        # window. Opening one per save would put a five-second RTSP
+        # handshake in the middle of the operator pressing Save.
+        self.cameras = CameraPanel(_cameras_for(context, simulated=simulated))
+        self.cameras.capture_requested.connect(self._capture_photograph)
+        self.setCentralWidget(_with_cameras(self.weighment, self.cameras))
         self.weighment.save_requested.connect(self._on_save)
         self.weighment.form.vehicle_number.editingFinished.connect(self._offer_pending)
 
@@ -370,7 +427,30 @@ class MainWindow(QMainWindow):
             rollback=self._context.rollback,
             printer=Win32Printer() if printing else None,
             print_target=self._context.print_target(layout.value) if printing else None,
+            photos=self._context.photo_service(self.cameras.cameras),
         )
+
+    def _capture_photograph(self) -> None:
+        """FR-819: photograph something noteworthy, outside a save.
+
+        Filed against the vehicle number on the form when there is one, so
+        the photograph can be found later by the only thing the operator
+        will remember about it. The predecessor's equivalent was a Test Cam
+        button that showed a picture and saved nothing.
+        """
+        service = self._context.photo_service(self.cameras.cameras)
+        if not service.cameras:
+            self.cameras.show_message(
+                "Capture on save is switched off; nothing was photographed.", ok=False
+            )
+            return
+        vehicle = self.weighment.form.vehicle_number.text().strip() or "manual"
+        captured = service.capture_for(vehicle)
+        kept = len(captured.paths)
+        if captured.warning:
+            self.cameras.show_message(captured.warning, ok=False)
+        else:
+            self.cameras.show_message(f"{kept} photograph(s) saved.", ok=True)
 
     def _on_save(self) -> None:
         """FR-409: the weighment is written and the slip produced.
@@ -498,6 +578,7 @@ class MainWindow(QMainWindow):
         """
         self._backup_timer.stop()
         self.weighment.stop()
+        self.cameras.stop()
         self._indicator.stop()  # type: ignore[attr-defined]
         super().closeEvent(event)  # type: ignore[arg-type]
 

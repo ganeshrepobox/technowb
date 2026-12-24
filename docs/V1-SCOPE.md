@@ -34,7 +34,7 @@ the old system is switched off or the product is sold to a second site.
 | 2.1 | Reports — register, day-end, open-ticket ageing, party summary, audit | §11 | **done** (five of the nine catalogued; the rest are the same query with a different GROUP BY) |
 | 2.2 | Export — Excel, PDF and CSV, with totals in every format | FR-1120 to FR-1125 | **done** |
 | 2.3 | Backup, restore and the diagnostics bundle | §17 (9) | **done** for backup/restore; the diagnostics bundle (NFR-700) rides with 2.5 |
-| 2.4 | Cameras — capture on save, storage, preview | FR-600s, FR-817 | **not started** |
+| 2.4 | Cameras — capture on save, storage, preview | FR-815 to FR-820 | **done** |
 | 2.5 | Installer rebuilt, signed, and `--check` passing on the packaged build | NFR-501, D30 | build is from 23 Dec, **stale** |
 
 ### Gate 3: the owner's sign-offs

@@ -279,7 +279,15 @@ _SPECS: tuple[SettingSpec, ...] = (
         note="FR-527. Every simulated reading is watermarked on the slip.",
     ),
     # ---------------------------------------------------------- Cameras
-    _spec("cameras.enabled", _G.CAMERAS, _K.BOOLEAN, "false", "Enable cameras"),
+    _spec(
+        "cameras.enabled",
+        _G.CAMERAS,
+        _K.BOOLEAN,
+        "false",
+        "Enable cameras",
+        note="Cameras are opened when technowb starts. A change here, or to "
+        "any source or password below, takes effect the next time it is started.",
+    ),
     _spec("cameras.one.source", _G.CAMERAS, _K.TEXT, "0", "Camera 1 source"),
     _spec("cameras.one.username", _G.CAMERAS, _K.TEXT, "", "Camera 1 user"),
     _spec("cameras.one.password", _G.CAMERAS, _K.TEXT, "", "Camera 1 password", secret=True),

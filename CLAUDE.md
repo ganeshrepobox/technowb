@@ -102,17 +102,23 @@ Use the `release` skill for a real release — it has the full checklist.
 | `release` | Cutting a release build. Multi-step, and skipping a step ships a broken installer. |
 | `add-migration` | Any database schema change. NFR-502 (upgrades preserve customer data) depends on getting this right every time. |
 
-## Current state — Phase 1 complete
+## Current state — v1.0 Gate 2, item 2.5 (installer) remaining
+
+**`docs/V1-SCOPE.md` is the authority on what is left.** This table is the
+history; that file is the plan.
 
 | Phase | State |
 |---|---|
 | 0 — scaffold, CI, packaging, installer | **done**. Packaged build 73.1 MB, ~100 s. |
 | 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
-| 3 — port the eight ReportLab layouts | **all 8 ported, 0 verified.** See Blocked work. |
+| 3 — port the eight ReportLab layouts | **done**. 6 of 8 pixel-identical to the predecessor; A4_2 and A5_DOUBLE differ only by the additions FR-808/FR-809 require. Pinned by an overlay gate. |
 | 4 — serial adapter, simulator, stability gate, offline alarm | **done**. Framing ported, D1 fixed and pinned by tests. |
 | 5 — the weighment UI | **done**. Runs end to end with `--simulate`. |
-| 6 — masters, settings, users, permissions, audit | **next** |
+| 6 — masters, settings, users, permissions, audit | **done**. |
+| v1.0 Gate 1 — save wiring, pending resume, printing, masters UI, cancel/void | **done**. |
+| v1.0 Gate 2 — reports, exports, backup/restore, cameras | **done** except item 2.5, the packaged build. |
+| v1.0 Gate 3 — the owner's: FR-809 sign-off, eight layouts on real hardware, a week of parallel running | **not startable by me.** |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
@@ -168,13 +174,21 @@ load-bearing:
   verifiable against output from the old app.
 
 ### Blocked work
-**Print parity verification requires reference slips from the predecessor,
-which do not exist yet.** Track status in
-`tests/fixtures/reference_slips/PARITY.md`, which lists exactly what to
-capture. The old app's licence expires **2026-12-31**, after
-which it will not launch and the baseline becomes unobtainable. See the
-`print-parity` skill. Do not consider any layout "done" without an overlay
-comparison.
+Nothing is blocked on the predecessor any more. The parity baseline is
+**captured and committed**: `reference/predecessor/bill_manager.py` is a
+verbatim copy, and `build_tools/capture_reference_slips.py` regenerates the
+reference PDFs from it without launching the old application — so the
+2026-12-31 licence expiry never mattered, because `BillManager` needs no
+licence. Status is in `tests/fixtures/reference_slips/PARITY.md`.
+
+**Do not upgrade `reportlab`** before the owner has signed off the printed
+slips on real hardware. It would invalidate the pixel baseline, and the
+baseline is the only thing standing between a layout change and a customer
+noticing it.
+
+What remains is the owner's, not mine: FR-809 sign-off, printing all eight
+layouts on the real printers (`TECHNOWB_PRINT_TEST=1`), and a week of
+running in parallel with the old software.
 
 ## Conventions
 

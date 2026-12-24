@@ -31,6 +31,7 @@ from technowb.ports.ticket_renderer import (
     TicketView,
 )
 from technowb.services.auth import Session
+from technowb.services.photo_service import PhotoService, PhotoSet
 from technowb.services.ticket_service import TicketService
 from technowb.services.weighment_service import WeighmentService
 
@@ -57,6 +58,10 @@ class SaveOutcome:
     #: case ``warning`` says so. A saved ticket with no print is a normal,
     #: recoverable state; the operator reprints it.
     print_job: PrintJob | None = None
+    #: The evidence photographs, in the order the cameras are numbered.
+    #: Empty when cameras are off, unreachable, or not fitted -- and in the
+    #: unreachable case ``warning`` says so (FR-817).
+    photo_paths: tuple[Path, ...] = ()
 
     @property
     def is_complete(self) -> bool:
@@ -88,6 +93,10 @@ class WeighmentSaver:
     #: wants.
     printer: Printer | None = None
     print_target: PrintTarget | None = None
+    #: Absent means no cameras -- switched off, or none fitted. Present
+    #: means a photograph is taken on every save (FR-815) and recorded
+    #: against the ticket (FR-816).
+    photos: PhotoService | None = None
 
     def save(self, session: Session, *, existing: Ticket | None = None) -> SaveOutcome:
         """Write the weighment and produce its slip.
@@ -126,19 +135,47 @@ class WeighmentSaver:
             raise
 
         number = ticket.ticket_number
-        slip_path, warning = self._render(ticket)
+        # Photographs before the slip, because the slip draws them on
+        # (FR-800's photo layouts), and after the commit, because a camera
+        # must never cost a weighment that happened on the deck.
+        captured = self._photograph(ticket)
+        slip_path, warning = self._render(ticket, captured)
         job, print_warning = self._print(slip_path, number)
         return SaveOutcome(
             ticket_number=number,
             status=status,
             slip_path=slip_path,
-            warning=" ".join(part for part in (warning, print_warning) if part),
+            warning=" ".join(part for part in (captured.warning, warning, print_warning) if part),
             print_job=job,
+            photo_paths=captured.paths,
         )
+
+    # ---------------------------------------------------------- photos
+
+    def _photograph(self, ticket: Ticket) -> PhotoSet:
+        """Capture and record -- FR-815, FR-816. Never raises.
+
+        The rows are committed separately from the weighment. A photograph
+        that cannot be written down is a lesser problem than a ticket that
+        disappears because of one, and the files are still on disk under a
+        filename that names the ticket (FR-1805).
+        """
+        if self.photos is None:
+            return PhotoSet()
+        captured = self.photos.capture_for(ticket.ticket_number)
+        if not captured.paths:
+            return captured
+        try:
+            self.photos.record(ticket, captured)
+            self.commit()
+        except Exception:
+            log.exception("could not record the photographs for ticket %s", ticket.ticket_number)
+            self.rollback()
+        return captured
 
     # ------------------------------------------------------------ slip
 
-    def _render(self, ticket: Ticket) -> tuple[Path | None, str]:
+    def _render(self, ticket: Ticket, photos: PhotoSet) -> tuple[Path | None, str]:
         """Render the slip. A failure is reported, never raised.
 
         FR-817: the operator is told. The predecessor failed silently, so a
@@ -148,7 +185,7 @@ class WeighmentSaver:
         try:
             self.slips_dir.mkdir(parents=True, exist_ok=True)
             self.renderer.render(
-                self._view(ticket),
+                self._view(ticket, photos),
                 company=self.company,
                 layout=self.layout,
                 output_path=target,
@@ -190,7 +227,7 @@ class WeighmentSaver:
             )
         return job, ""
 
-    def _view(self, ticket: Ticket) -> TicketView:
+    def _view(self, ticket: Ticket, photos: PhotoSet | None = None) -> TicketView:
         """The flat view model the renderer takes -- FR-814.
 
         Built from the **stored** ticket rather than from the draft, so the
@@ -223,6 +260,10 @@ class WeighmentSaver:
             is_manual_weight=ticket.manual_weight,
             is_simulated=ticket.simulated,
             reprint_number=ticket.reprint_count,
+            # FR-800's photo layouts have drawn this field since the slip
+            # renderer was written; until now nothing ever filled it, so
+            # A4_SINGLE_LARGE printed two empty boxes.
+            photo_paths=photos.paths if photos is not None else (),
         )
 
     # --------------------------------------------------------- helpers
