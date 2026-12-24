@@ -28,7 +28,7 @@ being a set of artefacts nobody can account for.
 
 Percentages are the share of the predecessor's ink that differs, at 150 dpi.
 The comparison was validated against controls: identical pages report 0.00%,
-and the same page displaced by two pixels reports 16.45% — so a zero here is a
+and the same page displaced by two pixels reports 16.45% - so a zero here is a
 real zero, not a checker that always agrees.
 
 | Layout | Reference slip | Differing ink | Overlay verified | Printed on hardware |
@@ -36,40 +36,65 @@ real zero, not a checker that always agrees.
 | `A4_SINGLE` | yes | **0.00%** | **yes** | no |
 | `A5_SINGLE` (alias of A4_SINGLE) | yes | **0.00%** | **yes** | no |
 | `A4_SINGLE_LARGE` | yes | **0.00%** | **yes** | no |
+| `A4_3` | yes | **0.00%** | **yes** | no |
+| `THERMAL` | yes | **0.00%** | **yes** | no |
 | `DOT` | yes | **0.00%** | **yes** | no |
-| `A4_3` | yes | 0.49% | no | no |
-| `A5_DOUBLE` | yes | 1.39% | no | no |
-| `THERMAL` | yes | 15.43% | no | no |
-| `A4_2` | yes | 36.41% | no | no |
+| `A4_2` | yes | 0.32% | **yes**, by design | no |
+| `A5_DOUBLE` | yes | 1.39% | **yes**, by design | no |
 
-Four layouts are pixel-identical to the predecessor's output, the dot-matrix
-slip included. For `A4_SINGLE` the ink pixel counts match exactly — 323,841
-on both sides — which is what porting from the predecessor's own drawing code,
-rather than from a description of it, was supposed to buy.
+**Six layouts are pixel-identical to the predecessor.** The other two differ
+only by an addition the requirements asked for, and by nothing else:
 
-`A5_SINGLE` renders identically to `A4_SINGLE` in both implementations,
-confirming it is an alias rather than a layout (PRINT-LAYOUTS.md B1).
+- **`A4_2` - 0.32%, FR-808.** The predecessor printed two *unlabelled* copies,
+  so neither half said which it was. The two added captions are the only ink
+  that differs; a direct check confirms there is no ink the predecessor draws
+  that we do not, so the slip is a strict superset of theirs.
+- **`A5_DOUBLE` - 1.39%, FR-809.** The predecessor labels **both** slips
+  `ORIGINAL COPY`; the second is corrected to `DUPLICATE COPY`. This layout
+  must **not** reach 0% while that correction stands. It needs the owner's
+  sign-off before release (OQ-6).
 
-## What remains, characterised
+For `A4_SINGLE` the ink pixel counts match exactly - 323,841 on both sides -
+which is what porting from the predecessor's own drawing code, rather than
+from a description of it, was supposed to buy.
 
-Band profiling locates each remaining difference, so none of these is an
-open-ended search.
+### Three defects the overlay found, which the whole suite had missed
 
-**`A4_2` — 36.41%, the photo blocks.** The header band is pixel-identical and
-the text bands agree closely; the differences cluster in the four photo bands,
-where our ink is lower exactly where theirs is higher and vice versa. Total
-ink differs by 0.3% (647,716 vs 645,629), so nothing is missing — the
-photographs are placed at different heights or scaled differently. Compare
-`_draw_a4_two_bills` against `adapters/reportlab_tickets/a4_multi.py`.
+All three passed every assertion in `test_ticket_rendering.py` and
+`test_layouts_all.py`. Each was a tidy-up of something the predecessor does
+untidily, and each is now reproduced deliberately.
 
-**`THERMAL` — 15.43%, one band.** Every band is pixel-identical except
-y 528–616, where the predecessor draws about 750 more ink pixels than we do.
-On a slip this short, one band is a large percentage. Likely a line we omit or
-format differently near the charge area; compare `_create_pdf_thermal`.
+1. **`THERMAL`, 15.43% -> 0.00%.** The predecessor sets `Helvetica-Bold 12`
+   for the Net Weight / Weighment Charges pair and never resets it, so
+   `Load:`, `Unload:` and `Container:` inherit 12 pt and are visibly larger
+   than `Customer:` and `Vehicle:` above them. We had reset to 11 pt. Set
+   explicitly now rather than left to inherit, because our GST block - which
+   the predecessor has no equivalent of - drops the size to 11 pt when it
+   renders.
+2. **`A4_3`, 0.49% -> 0.00%.** There is exactly one `setLineWidth` in the
+   predecessor's entire file: 1.3, inside the body panel. So the *first*
+   copy's outer border is drawn at the canvas default of 1.0 and each later
+   copy inherits 1.3 from the panel drawn above it - the three borders are
+   not the same weight. We reset to 1.0 for every copy.
+3. **`A4_2`, 36.41% -> 0.32%.** Adding FR-808's caption reflowed the slip by
+   10 pt, pushing the panels and both photo blocks down by that much on each
+   half. FR-800 asks for parity with what the predecessor prints; FR-808 asks
+   only for the label, not for the rest of the slip to move. The caption now
+   goes into the existing gap between the header and the panel, and nothing
+   else shifts.
 
-**`A5_DOUBLE` — 1.39%** and **`A4_3` — 0.49%.** Small enough to be a rule
-width, a font metric or a one-point offset. Inspect the diff images at
-`--dpi 300` before changing anything.
+### The overlay is now a test, not a ritual
+
+`tests/integration/test_print_parity.py` runs the comparison on every test
+run, with a declared tolerance per layout and the reason for it. It imports
+the comparison from `build_tools/check_print_parity.py` rather than copying
+it, so the gate measures with exactly the code the release process uses.
+
+It was verified to fail: reintroducing the thermal font reset makes it report
+`THERMAL: 15.43% of the predecessor's ink differs, above the 0.00% allowed`.
+It also guards the opposite failure - a test asserts FR-808 and FR-809's
+labels are still present, so "restoring parity" by dropping the agreed
+corrections would improve every percentage and still fail.
 
 ## Reproducing
 
@@ -120,14 +145,15 @@ measurable without a baseline:
 - the exact label strings, character for character
 - copy labels on A4_2, A4_3 and A5_DOUBLE
 - the dot-matrix column arithmetic, tested directly on the padding helpers
-- the three deliberate inconsistencies between layouts (see below)
+- two of the five deliberate inconsistencies between layouts (see below);
+  the other two are font size and line width, which only the overlay catches
 - the top-half constraint, including that the photo band stays above it
 - watermark legibility, markings and the GST breakdown on every layout
 
 They cannot catch a coordinate that is 6 pt out. Only the overlay can — which
 is now available.
 
-### The three deliberate inconsistencies
+### The five deliberate inconsistencies
 
 These look like bugs, are reproduced on purpose, and are pinned by tests so
 nobody "fixes" them:
@@ -137,6 +163,18 @@ nobody "fixes" them:
 2. The dot-matrix form says **`AMOUNT`**, not `Weighment Charges` (B11).
 3. The dot-matrix form uses **uppercase `KG`**; everything else uses
    lowercase `kg` (B11).
+4. The thermal slip's **`Load:` / `Unload:` / `Container:` lines are 12 pt**,
+   larger than the 11 pt fields above them, because the predecessor never
+   resets the size it set for Net Weight and Weighment Charges.
+5. **`A4_3`'s three copy borders are not the same weight** - 1.0 pt for the
+   first, 1.3 pt for the second and third - because the predecessor sets a
+   line width exactly once, inside the body panel, and each later border
+   inherits it.
+
+Numbers 4 and 5 were found by the overlay on 2026-12-24, having passed the
+entire test suite. They are pinned by `test_print_parity.py` rather than by a
+direct assertion, because what makes them right is the pixels, not the
+constant.
 
 All three are now confirmed by the overlay: `DOT` and the A4 family both
 report 0.00%, which they could not do if any of these had been tidied away.

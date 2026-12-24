@@ -162,11 +162,19 @@ def _draw_a4_2_half(
         canvas, x_left=x_left, x_right=x_right, y=header_y, company=company, center=True
     )
 
-    # FR-808, new. Same font and placement as A4_3's labels, so the two
-    # multi-copy layouts look consistent to an operator.
+    # FR-808, new: the predecessor printed two UNLABELLED copies, so neither
+    # half said which it was.
+    #
+    # The label is drawn into the existing gap between the header and the
+    # panel rather than being given a line of its own. A4_3 can afford a line
+    # because the predecessor's A4_3 already has one; A4_2's does not, so
+    # reflowing by 10 pt pushed the panels and both photo blocks down by that
+    # much on each half -- 36.4% of the slip's ink differed from the
+    # predecessor's, purely as a side effect of adding one short caption.
+    # FR-800 asks for parity with what it prints; FR-808 asks only for the
+    # label, not for the rest of the slip to move.
     canvas.setFont("Helvetica-Bold", 9)
     canvas.drawCentredString((x_left + x_right) / 2, after_header, label)
-    after_header -= 10
 
     body_top = after_header - TWO_PANEL_MARGIN
     body_bottom = body_top - TWO_PANEL_HEIGHT
@@ -262,7 +270,13 @@ def draw_a4_3(canvas: Canvas, ticket: TicketView, *, company: CompanyHeader) -> 
     section_h = (usable / 3) - THREE_SECTION_SHRINK
 
     def draw_copy(y_top: float, y_bottom: float, label: str) -> None:
-        canvas.setLineWidth(1.0)
+        # No setLineWidth here, deliberately. The predecessor sets a width
+        # exactly once in the whole file -- 1.3, inside the body panel -- so
+        # the FIRST copy's outer border is drawn at the canvas default of 1.0
+        # and every later copy inherits 1.3 from the panel drawn for the copy
+        # above it. The three borders are therefore not the same weight on a
+        # real slip. Resetting to 1.0 here is the obvious tidy-up and makes
+        # copies 2 and 3 visibly thinner than the predecessor's (FR-800).
         canvas.rect(x_left, y_bottom, x_right - x_left, y_top - y_bottom)
 
         y = draw_company_header(

@@ -119,7 +119,17 @@ def draw_thermal(canvas: Canvas, ticket: TicketView, *, company: CompanyHeader) 
         left(f"GST: Rs {ticket.gst_amount:.2f}")
         left(f"Total: Rs {ticket.total_payable:.2f}", advance=6 * mm)
 
-    canvas.setFont("Helvetica-Bold", 11)
+    # 12 pt, not the 11 pt used for the fields above. The predecessor sets
+    # 12 pt for the Net Weight / Weighment Charges pair and then never resets
+    # it, so these three lines inherit it -- they are visibly larger than
+    # Customer and Vehicle on a real slip. Accidental in origin, but FR-800
+    # is parity with what it prints, not with what it meant to print.
+    #
+    # Set explicitly rather than left to inherit, because our GST block above
+    # (which the predecessor has no equivalent of) drops the size to 11 pt
+    # when it renders; inheriting would then silently diverge for any site
+    # that charges GST.
+    canvas.setFont("Helvetica-Bold", 12)
     if ticket.load_location:
         left(f"Load: {ticket.load_location}")
     if ticket.unload_location:
