@@ -32,7 +32,12 @@ from technowb.adapters.reportlab_tickets.common import (
 )
 from technowb.ports.ticket_renderer import CompanyHeader, TicketView
 
-__all__ = ["draw_a4_single", "draw_overlay_markings"]
+__all__ = [
+    "draw_a4_single",
+    "draw_image",
+    "draw_image_centred",
+    "draw_overlay_markings",
+]
 
 MARGIN_X = 40.0
 TOP_MARGIN = 20.0
@@ -119,7 +124,7 @@ def _draw_photos(
     if len(existing) == 1:
         img_w = min(PHOTO_NOMINAL_WIDTH, available)
         img_left = x_left + int((available - img_w) / 2)
-        _draw_image(canvas, existing[0], img_left, bottom, img_w, PHOTO_HEIGHT)
+        draw_image(canvas, existing[0], img_left, bottom, img_w, PHOTO_HEIGHT)
         return
 
     per_image_max = int((available - PHOTO_GAP) / 2)
@@ -127,13 +132,11 @@ def _draw_photos(
     total_w = img_w * 2 + PHOTO_GAP
     start_left = x_left + int((available - total_w) / 2)
 
-    _draw_image(canvas, existing[0], start_left, bottom, img_w, PHOTO_HEIGHT)
-    _draw_image(canvas, existing[1], start_left + img_w + PHOTO_GAP, bottom, img_w, PHOTO_HEIGHT)
+    draw_image(canvas, existing[0], start_left, bottom, img_w, PHOTO_HEIGHT)
+    draw_image(canvas, existing[1], start_left + img_w + PHOTO_GAP, bottom, img_w, PHOTO_HEIGHT)
 
 
-def _draw_image(
-    canvas: Canvas, path: Path, x: float, y: float, width: float, height: float
-) -> None:
+def draw_image(canvas: Canvas, path: Path, x: float, y: float, width: float, height: float) -> None:
     # A corrupt or unreadable JPEG must not lose the ticket; the operator is
     # warned separately (FR-817), which the predecessor failed to do.
     with suppress(Exception):
@@ -187,3 +190,17 @@ def draw_a4_single(canvas: Canvas, ticket: TicketView, *, company: CompanyHeader
 
     # No footer on A4_SINGLE -- the predecessor omitted it deliberately.
     canvas.showPage()
+
+
+def draw_image_centred(
+    canvas: Canvas, path: Path, x: float, y: float, width: float, height: float
+) -> None:
+    """As :func:`draw_image` but anchored centre.
+
+    Used by A4_SINGLE_LARGE, whose photographs sit in a generous band: centring
+    letterboxes a 16:9 frame rather than stretching it.
+    """
+    with suppress(Exception):
+        canvas.drawImage(
+            str(path), x, y, width=width, height=height, preserveAspectRatio=True, anchor="c"
+        )

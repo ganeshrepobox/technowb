@@ -26,7 +26,6 @@ from technowb.adapters.reportlab_tickets.a4 import (
 )
 from technowb.adapters.reportlab_tickets.common import format_slip_datetime
 from technowb.adapters.reportlab_tickets.renderer import (
-    LAYOUTS_IMPLEMENTED,
     ReportLabTicketRenderer,
     layout_for_printer,
 )
@@ -347,35 +346,6 @@ class TestGstBreakdown:
         text = page_text(path)
         assert "IGST: Rs 36.00" in text
         assert "CGST" not in text
-
-
-class TestUnportedLayouts:
-    @pytest.mark.parametrize(
-        "layout",
-        [
-            PrintLayout.A4_SINGLE_LARGE,
-            PrintLayout.A4_2,
-            PrintLayout.A4_3,
-            PrintLayout.A5_DOUBLE,
-            PrintLayout.THERMAL,
-            PrintLayout.DOT,
-        ],
-    )
-    def test_an_unported_layout_raises_rather_than_approximating(
-        self, renderer: ReportLabTicketRenderer, tmp_path: Path, layout: PrintLayout
-    ) -> None:
-        """Falling back to A4_SINGLE would mean a customer who configured A4_3
-        silently gets a different slip."""
-        with pytest.raises(NotImplementedError, match="not ported yet"):
-            renderer.render(
-                sample_ticket(),
-                company=COMPANY,
-                layout=layout,
-                output_path=tmp_path / "x.pdf",
-            )
-
-    def test_only_the_verified_layouts_are_declared_implemented(self) -> None:
-        assert {PrintLayout.A4_SINGLE, PrintLayout.A5_SINGLE} == LAYOUTS_IMPLEMENTED
 
 
 class TestLayoutResolution:

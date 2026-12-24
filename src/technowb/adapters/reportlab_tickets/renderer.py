@@ -2,12 +2,10 @@
 
 Implements ``ports.ticket_renderer.TicketRenderer``.
 
-Layouts are added one at a time, each verified by overlay comparison against a
-reference slip from the predecessor before it is considered done (see the
-`print-parity` skill). ``NotImplementedError`` with a clear message is the
-honest state for one that has not been ported yet -- silently falling back to
-A4_SINGLE would mean a customer who configured A4_3 gets a different slip and
-nobody notices.
+All eight layouts are ported. **Ported is not verified**: FR-800 requires an
+overlay comparison against a reference slip from the predecessor, and those do
+not exist yet. ``tests/fixtures/reference_slips/PARITY.md`` records the state
+per layout; see the `print-parity` skill.
 """
 
 from __future__ import annotations
@@ -18,6 +16,18 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen.canvas import Canvas
 
 from technowb.adapters.reportlab_tickets.a4 import draw_a4_single
+from technowb.adapters.reportlab_tickets.a4_multi import (
+    draw_a4_2,
+    draw_a4_3,
+    draw_a4_single_large,
+)
+from technowb.adapters.reportlab_tickets.a5_double import draw_a5_double
+from technowb.adapters.reportlab_tickets.roll import (
+    DOT_PAGE_SIZE,
+    THERMAL_PAGE_SIZE,
+    draw_dot_matrix,
+    draw_thermal,
+)
 from technowb.ports.ticket_renderer import (
     CompanyHeader,
     PrinterType,
@@ -25,33 +35,47 @@ from technowb.ports.ticket_renderer import (
     TicketView,
 )
 
-__all__ = ["LAYOUTS_IMPLEMENTED", "ReportLabTicketRenderer", "layout_for_printer"]
+__all__ = ["ReportLabTicketRenderer", "layout_for_printer", "page_size_for"]
 
-# Ported and ready for overlay verification. The remainder raise rather than
-# approximating -- see the module docstring.
-LAYOUTS_IMPLEMENTED: frozenset[PrintLayout] = frozenset(
-    {
-        PrintLayout.A4_SINGLE,
-        # PRINT-LAYOUTS.md B8: the predecessor called the same renderer for
-        # A5_SINGLE, so it is an alias rather than a second implementation.
-        PrintLayout.A5_SINGLE,
-    }
-)
+# PRINT-LAYOUTS.md B8: A5_SINGLE is an ALIAS of A4_SINGLE, not a second
+# implementation -- the predecessor called the same renderer for both.
+_DRAW: dict[PrintLayout, object] = {
+    PrintLayout.A4_SINGLE: draw_a4_single,
+    PrintLayout.A5_SINGLE: draw_a4_single,
+    PrintLayout.A4_SINGLE_LARGE: draw_a4_single_large,
+    PrintLayout.A4_2: draw_a4_2,
+    PrintLayout.A4_3: draw_a4_3,
+    PrintLayout.A5_DOUBLE: draw_a5_double,
+    PrintLayout.THERMAL: draw_thermal,
+    PrintLayout.DOT: draw_dot_matrix,
+}
+
+# Only these two depart from A4. Everything in the LASER family uses an A4
+# sheet, including the misleadingly named A5_* layouts (B1).
+_PAGE_SIZES: dict[PrintLayout, tuple[float, float]] = {
+    PrintLayout.THERMAL: THERMAL_PAGE_SIZE,
+    PrintLayout.DOT: DOT_PAGE_SIZE,
+}
 
 
 def layout_for_printer(printer: PrinterType, configured: PrintLayout) -> PrintLayout:
     """Resolve the layout a printer type will actually use.
 
     PRINT-LAYOUTS.md B1: THERMAL and DOT ignore their configured layout value
-    entirely -- the predecessor kept `thermal_layout` and `dot_layout`
-    settings and never read them. Preserved so migration carries the old
-    values without pretending they do anything.
+    entirely -- the predecessor kept `thermal_layout` and `dot_layout` settings
+    and never read them. Preserved so migration carries the old values across
+    without pretending they do anything.
     """
     if printer is PrinterType.THERMAL:
         return PrintLayout.THERMAL
     if printer is PrinterType.DOT:
         return PrintLayout.DOT
     return configured
+
+
+def page_size_for(layout: PrintLayout) -> tuple[float, float]:
+    """The page size a layout draws on."""
+    return _PAGE_SIZES.get(layout, A4)
 
 
 class ReportLabTicketRenderer:
@@ -70,24 +94,16 @@ class ReportLabTicketRenderer:
         layout: PrintLayout,
         output_path: Path,
     ) -> Path:
-        if layout not in LAYOUTS_IMPLEMENTED:
-            raise NotImplementedError(
-                f"Layout {layout} is not ported yet. Implemented: "
-                f"{', '.join(sorted(layout_name for layout_name in LAYOUTS_IMPLEMENTED))}. "
-                "See the `print-parity` skill -- a layout is not done until it has "
-                "passed overlay comparison against a reference slip."
-            )
+        draw = _DRAW.get(layout)
+        if draw is None:  # pragma: no cover -- every PrintLayout is mapped
+            raise NotImplementedError(f"No renderer registered for layout {layout}")
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        canvas = Canvas(str(output_path), pagesize=A4)
+        canvas = Canvas(str(output_path), pagesize=page_size_for(layout))
         canvas.setTitle(f"Weighment slip {ticket.ticket_number}")
         canvas.setSubject(layout.value)
 
-        # A5_SINGLE is an alias (PRINT-LAYOUTS.md B8).
-        if layout in (PrintLayout.A4_SINGLE, PrintLayout.A5_SINGLE):
-            draw_a4_single(canvas, ticket, company=company)
-        else:  # pragma: no cover -- guarded by the check above
-            raise NotImplementedError(layout)
+        draw(canvas, ticket, company=company)  # type: ignore[operator]
 
         canvas.save()
         return output_path

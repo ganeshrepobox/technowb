@@ -4,7 +4,7 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
-### Added — phase 3: ticket rendering (1 of 8 layouts)
+### Added — phase 3: ticket rendering (all 8 layouts ported, 0 verified)
 
 - `ports/ticket_renderer.py` — the rendering port and a flat `TicketView`, so
   a slip is regenerated from stored data rather than fetched from disk
@@ -16,8 +16,14 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 - The markings the predecessor had no concept of: `REPRINT n`, `CANCELLED`,
   `SIMULATED`, `TRIAL VERSION` (FR-811, FR-812, FR-528), plus the GST
   breakdown (FR-1002) and a stored-tare provenance line (BR-403).
-- An unported layout raises rather than falling back to `A4_SINGLE`, so a
-  customer configured for `A4_3` cannot silently receive a different slip.
+- The remaining seven layouts: `A4_SINGLE_LARGE`, `A4_2`, `A4_3`,
+  `A5_DOUBLE`, `THERMAL` (78 x 210 mm) and `DOT` (210 x 95 mm, 80-column
+  Courier). A4_2 and A5_DOUBLE gain the copy labels the predecessor
+  omitted or duplicated (FR-808, FR-809).
+- Three deliberate inconsistencies between layouts are pinned by tests so
+  nobody tidies them away: the A4 slip converts the date to a numeric
+  month while the thermal slip keeps the alphabetic one; the dot-matrix
+  form says AMOUNT rather than Weighment Charges, and uses uppercase KG.
 - `tests/fixtures/reference_slips/PARITY.md` tracks which layouts have passed
   overlay verification. None have: the reference slips do not exist, and the
   predecessor's licence expires 2026-12-31.

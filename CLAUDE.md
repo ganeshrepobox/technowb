@@ -90,7 +90,8 @@ Use the `release` skill for a real release — it has the full checklist.
 | 0 — scaffold, CI, packaging, installer | **done**. Packaged build 73.1 MB, ~100 s. |
 | 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
-| 3 — port the eight ReportLab layouts | **1 of 8 done** (`A4_SINGLE`, plus its `A5_SINGLE` alias). See Blocked work. |
+| 3 — port the eight ReportLab layouts | **all 8 ported, 0 verified.** See Blocked work. |
+| 4 — serial adapter, simulator, stability gate, offline alarm | **next** |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
