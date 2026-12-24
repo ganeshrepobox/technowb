@@ -12,8 +12,24 @@ This is a **rewrite** of a working-but-fragile predecessor. Read `docs/` before 
 | `docs/TECH-STACK.md` | Library choices and why, architecture layering, packaging, **licence compliance**. |
 | `docs/AS-IS-BEHAVIOUR.md` | What the old app did: data schemas for migration, serial framing rules, and the **30-defect register**. |
 | `docs/PRINT-LAYOUTS.md` | Ticket geometry. Binding for print parity. |
+| `docs/V1-SCOPE.md` | **What is in v1.0 and what is deferred.** Binding on *what to build next*. |
 
 Before implementing anything, read the relevant `REQUIREMENTS.md` section in full. Do not infer requirements from the code — the code is derived from the document, never the reverse.
+
+## v1.0 scope is fixed
+
+`docs/V1-SCOPE.md` is binding. v1.0 is a **cabin-ready pilot** that runs
+alongside the predecessor at the owner's own site, with cameras.
+
+**Deferred, deliberately:** licensing (§15), migration from the predecessor
+(§18), the credit ledger and party statements, Tally export, the email
+queue. Do not build these without the owner reopening the boundary. The
+schema already carries their tables, so none needs a migration later.
+
+**In, and not done until all of it is:** the save wiring and pending-ticket
+resume, the printing path, masters UI, cancel/void UI, reports with Excel /
+PDF / CSV export, backup and restore, cameras, and a rebuilt signed
+installer whose `--check` passes.
 
 ## Non-negotiable rules
 
