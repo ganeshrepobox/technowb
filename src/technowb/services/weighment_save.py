@@ -23,6 +23,7 @@ from pathlib import Path
 
 from technowb.adapters.db.models import Ticket
 from technowb.core.types import TicketStatus
+from technowb.ports.printer import Printer, PrinterError, PrintJob, PrintTarget
 from technowb.ports.ticket_renderer import (
     CompanyHeader,
     PrintLayout,
@@ -52,6 +53,10 @@ class SaveOutcome:
     status: TicketStatus
     slip_path: Path | None
     warning: str = ""
+    #: None when printing was switched off, or when it failed -- in which
+    #: case ``warning`` says so. A saved ticket with no print is a normal,
+    #: recoverable state; the operator reprints it.
+    print_job: PrintJob | None = None
 
     @property
     def is_complete(self) -> bool:
@@ -78,6 +83,11 @@ class WeighmentSaver:
     #: session object so this service never holds a database handle.
     commit: Callable[[], None]
     rollback: Callable[[], None]
+    #: Absent means produce the PDF and stop -- the `printing.print_on_save`
+    #: setting, and what a site running in parallel with the old software
+    #: wants.
+    printer: Printer | None = None
+    print_target: PrintTarget | None = None
 
     def save(self, session: Session, *, existing: Ticket | None = None) -> SaveOutcome:
         """Write the weighment and produce its slip.
@@ -117,11 +127,13 @@ class WeighmentSaver:
 
         number = ticket.ticket_number
         slip_path, warning = self._render(ticket)
+        job, print_warning = self._print(slip_path, number)
         return SaveOutcome(
             ticket_number=number,
             status=status,
             slip_path=slip_path,
-            warning=warning,
+            warning=" ".join(part for part in (warning, print_warning) if part),
+            print_job=job,
         )
 
     # ------------------------------------------------------------ slip
@@ -148,6 +160,35 @@ class WeighmentSaver:
                 "reprint it once the problem is fixed."
             )
         return target, ""
+
+    def _print(self, slip_path: Path | None, number: str) -> tuple[PrintJob | None, str]:
+        """Send the slip to the printer -- FR-805.
+
+        Never raises. The ticket is already committed, and a jammed printer
+        must not make a weighment that happened on the deck disappear. The
+        predecessor could not report a failure at all: `os.startfile` returns
+        as soon as the shell accepts the request, which is before anything
+        has been printed.
+        """
+        if slip_path is None or self.printer is None or self.print_target is None:
+            return None, ""
+        try:
+            job = self.printer.print_pdf(
+                slip_path, self.print_target, title=f"technowb ticket {number}"
+            )
+        except PrinterError as exc:
+            log.warning("could not print ticket %s: %s", number, exc)
+            return None, (
+                f"The slip did not print ({exc}). The ticket is saved -- "
+                "reprint it once the printer is ready."
+            )
+        except Exception as exc:
+            log.exception("unexpected failure printing ticket %s", number)
+            return None, (
+                f"The slip did not print ({exc}). The ticket is saved -- "
+                "reprint it once the problem is fixed."
+            )
+        return job, ""
 
     def _view(self, ticket: Ticket) -> TicketView:
         """The flat view model the renderer takes -- FR-814.

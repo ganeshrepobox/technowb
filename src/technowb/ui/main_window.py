@@ -1,14 +1,14 @@
-"""Phase 0 smoke-test window.
+"""The application window, and the packaged-build dependency check.
 
-This exists to prove the packaged build works end to end -- Qt loads, its
-platform plugin resolves inside the PyInstaller bundle, the data tree is created
-outside the install directory, and the dependencies the code actually
-uses are present.
+The window hosts the weighment screen and owns the menus, the signed-in
+identity on the status bar, and the save path.
 
-It is NOT the application. Phase 5 replaces it with the real weighment
-screen. Until then it is the thing `build_tools/build.py` and the `release`
-skill smoke-test against, because a packaged build is a different program
-from a development run -- which is how defect D30 shipped.
+`check_dependencies` lives here because `technowb.exe --check` runs it
+against a packaged build. That is the gate against defect D30 -- the
+predecessor shipped a build whose Reports window failed while the rest of
+the application worked, because a dependency was missing from the bundle and
+nothing checked. A packaged build is a different program from a development
+run, and this is what proves it.
 """
 
 from __future__ import annotations
@@ -68,6 +68,11 @@ REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
     ("serial", "weight indicator"),
     # Phase 6. Imported by services/auth for Argon2id hashing.
     ("argon2", "password hashing"),
+    # v1.0 item 1.3. adapters/win32_printing rasterises the slip onto the
+    # printer device context; all three are imported on the print path.
+    ("pypdfium2", "rendering the slip for printing"),
+    ("win32print", "printer selection"),
+    ("PIL", "blitting the slip onto the printer"),
 )
 
 # Declared in pyproject.toml for phases still to come. Reported for
@@ -78,8 +83,6 @@ REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
 # and took the bundle from 65.3 MB to 356.8 MB. Measured, not theorised.
 PLANNED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
     ("cv2", "cameras -- phase 9"),
-    ("pypdfium2", "printing -- phase 9"),
-    ("win32print", "printer selection -- phase 9"),
     ("openpyxl", "Excel export -- phase 7"),
     ("lxml", "Tally export -- phase 8"),
     ("cryptography", "licence verification -- phase 10"),
@@ -99,6 +102,7 @@ _DISTRIBUTIONS: dict[str, str] = {
     "serial": "pyserial",
     "win32print": "pywin32",
     "argon2": "argon2-cffi",
+    "PIL": "pillow",
     "lxml": "lxml",
 }
 
@@ -285,9 +289,12 @@ class MainWindow(QMainWindow):
     def _saver(self) -> WeighmentSaver:
         """Built per save, so a settings change reaches the next weighment."""
         from technowb.adapters.reportlab_tickets.renderer import ReportLabTicketRenderer
+        from technowb.adapters.win32_printing import Win32Printer
         from technowb.ports.ticket_renderer import CompanyHeader, PrintLayout
 
         settings = self._context.settings
+        layout = PrintLayout(settings.text("printing.layout"))
+        printing = settings.flag("printing.print_on_save")
         return WeighmentSaver(
             weighment=self._service,
             tickets=self._context.ticket_service(),
@@ -298,10 +305,12 @@ class MainWindow(QMainWindow):
                 gstin=settings.text("company.gstin"),
                 phone=settings.text("company.phone"),
             ),
-            layout=PrintLayout(settings.text("printing.layout")),
+            layout=layout,
             slips_dir=paths.data_root() / "slips",
             commit=self._context.commit,
             rollback=self._context.rollback,
+            printer=Win32Printer() if printing else None,
+            print_target=self._context.print_target(layout.value) if printing else None,
         )
 
     def _on_save(self) -> None:

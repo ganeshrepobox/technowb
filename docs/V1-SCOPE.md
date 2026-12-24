@@ -21,9 +21,9 @@ the old system is switched off or the product is sold to a second site.
 
 | # | Item | Requirements | State |
 |---|---|---|---|
-| 1.1 | Save wiring — the Save button writes a ticket and prints a slip | FR-400s, FR-1605 | **not started** |
-| 1.2 | Pending-ticket resume, including the two-pending chooser | FR-400, FR-402, A2, A3 | **not started** |
-| 1.3 | Printing path — PDF to a Windows printer | FR-803, FR-804, FR-810 | **not started** |
+| 1.1 | Save wiring — the Save button writes a ticket and prints a slip | FR-400s, FR-1605 | **done** |
+| 1.2 | Pending-ticket resume, including the two-pending chooser | FR-400, FR-402, A2, A3 | **partial** — one open ticket is offered and resumed; the two-pending chooser (A3) and full field restore (FR-400) remain |
+| 1.3 | Printing path — PDF to a Windows printer | FR-803, FR-804, FR-805 | **done** |
 | 1.4 | Masters UI — vehicles, parties, products, materials, stored tares | §9 (11) | **not started** |
 | 1.5 | Cancel and void UI | §12 (14) | services done, **no UI** |
 
@@ -43,6 +43,17 @@ the old system is switched off or the product is sold to a second site.
 |---|---|---|
 | 3.1 | FR-809 — `DUPLICATE COPY` on the second A5_DOUBLE slip | owner |
 | 3.2 | All eight layouts printed on the real hardware — thermal roll and dot matrix especially, where the driver decides the margins | owner |
+
+For 3.2, point the live print tests at the real printer rather than clicking
+through the UI eight times:
+
+```
+set TECHNOWB_PRINT_TEST=<the cabin printer>
+python -m pytest tests/integration/test_printing.py
+```
+
+Not a print-to-file driver: `Microsoft Print to PDF` prompts for a filename,
+stalls with nobody to answer it, and then fails in `StartDoc`.
 | 3.3 | A week of parallel running against the old system, with the figures reconciled | owner |
 
 ## OUT — deferred past v1.0, deliberately

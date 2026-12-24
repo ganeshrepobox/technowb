@@ -331,7 +331,42 @@ _SPECS: tuple[SettingSpec, ...] = (
         "Slip layout",
         choices=("A4_SINGLE", "A4_MULTI", "A5_DOUBLE", "ROLL"),
     ),
-    _spec("printing.target_printer", _G.PRINTING, _K.TEXT, "", "Target printer"),
+    _spec(
+        "printing.target_printer",
+        _G.PRINTING,
+        _K.TEXT,
+        "",
+        "Target printer",
+        note="Blank uses the Windows default. A site with one printer sets "
+        "only this; the two overrides below are for a cabin that also has a "
+        "thermal or dot-matrix printer (FR-803).",
+    ),
+    _spec(
+        "printing.printer_thermal",
+        _G.PRINTING,
+        _K.TEXT,
+        "",
+        "Thermal printer (override)",
+        note="Used for the THERMAL layout. Blank falls back to the target " "printer above.",
+    ),
+    _spec(
+        "printing.printer_dot",
+        _G.PRINTING,
+        _K.TEXT,
+        "",
+        "Dot-matrix printer (override)",
+        note="Used for the DOT layout. Blank falls back to the target " "printer above.",
+    ),
+    _spec(
+        "printing.print_on_save",
+        _G.PRINTING,
+        _K.BOOLEAN,
+        "true",
+        "Print the slip when a ticket is saved",
+        note="Off produces the PDF without sending it to a printer -- for a "
+        "site running in parallel with the old software, or a cabin whose "
+        "printer is out of paper mid-shift.",
+    ),
     _spec(
         "printing.copies",
         _G.PRINTING,

@@ -48,6 +48,7 @@ from technowb.core.settings_registry import SettingGroup, group_specs
 from technowb.core.stability import StabilityConfig
 from technowb.core.types import GstTreatment
 from technowb.core.validation import WeightLimits
+from technowb.ports.printer import PrintTarget
 from technowb.services.audit import AuditEvent, AuditTrail
 from technowb.services.auth import (
     AuthenticationError,
@@ -255,6 +256,25 @@ class AppContext:
                 "default so weighing can continue. Correct it in Settings."
             )
             return TicketNumberFormat(site_prefix="TSW")
+
+    def print_target(self, layout: str) -> PrintTarget:
+        """Which printer this layout goes to, and how many copies -- FR-803.
+
+        A cabin commonly has two printers: a thermal roll beside the operator
+        and an office laser elsewhere. The predecessor printed to whatever
+        Windows called default, so it could reliably reach neither. The
+        overrides are blank by default, which means a single-printer site
+        configures one value and is done.
+        """
+        override = ""
+        if layout == "THERMAL":
+            override = self.settings.text("printing.printer_thermal")
+        elif layout == "DOT":
+            override = self.settings.text("printing.printer_dot")
+        return PrintTarget(
+            name=(override or self.settings.text("printing.target_printer")).strip(),
+            copies=self.settings.integer("printing.copies"),
+        )
 
     def master_policy(self) -> MasterPolicy:
         """FR-907: which masters an operator may create mid-weighment."""

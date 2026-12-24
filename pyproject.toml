@@ -30,6 +30,12 @@ dependencies = [
     "cryptography==44.0.0",          # Licence signature verification (FR-1501)
     "argon2-cffi==23.1.0",           # Password hashing (FR-1401)
     "pywin32==308",                  # Printers, DPAPI, WMI/HWID (FR-1301, FR-1504)
+    "pillow==13.0.0",                # MIT-CMU. Rasterises a slip onto the printer
+                                     # device context (FR-803). Already arrived
+                                     # transitively via reportlab; declared because
+                                     # adapters/win32_printing imports it directly,
+                                     # and an undeclared import is how a dependency
+                                     # goes missing from a packaged build (D30).
 ]
 
 [project.optional-dependencies]
@@ -135,6 +141,7 @@ module = [
     "argon2.*",
     "pypdfium2.*",
     "win32print.*",
+    "win32ui.*",
     "win32api.*",
     "win32crypt.*",
     "win32com.*",
