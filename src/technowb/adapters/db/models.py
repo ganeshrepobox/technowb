@@ -112,6 +112,10 @@ class AuditLog(Base):
     old_value: Mapped[str | None] = mapped_column(Text)
     new_value: Mapped[str | None] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
+    # FR-303. A username rather than a foreign key, for the same reason as
+    # ``user_name``: the entry must still name the approver after that
+    # account is deactivated.
+    approved_by: Mapped[str | None] = mapped_column(String(64))
 
 
 # --------------------------------------------------------------------------

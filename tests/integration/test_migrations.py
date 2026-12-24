@@ -233,3 +233,26 @@ class TestMetadataMatchesMigrations:
         engine.dispose()
 
         assert diff == [], f"schema drift between models and migrations: {diff}"
+
+
+def test_migrating_does_not_silence_the_application_loggers(tmp_path: Path) -> None:
+    """Alembic's env.py must not disable the loggers the app already made.
+
+    `logging.config.fileConfig` defaults to `disable_existing_loggers=True`.
+    The application configures logging and then runs pending migrations at
+    start-up (the installer upgrade path does the same), so the default would
+    disable every `technowb.*` logger for the life of the process -- and
+    nothing would look wrong, because the migration itself succeeds while
+    every later warning and traceback goes nowhere. That is defect D21.
+    """
+    import logging
+
+    log = logging.getLogger("technowb.canary")
+    assert log.disabled is False
+
+    command.upgrade(alembic_config(tmp_path / "logging.db"), "head")
+
+    assert log.disabled is False, (
+        "running a migration disabled an existing application logger -- "
+        "env.py needs disable_existing_loggers=False"
+    )

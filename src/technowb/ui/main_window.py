@@ -1,7 +1,7 @@
 """Phase 0 smoke-test window.
 
 This exists to prove the packaged build works end to end -- Qt loads, its
-platform plugin resolves inside the Nuitka bundle, the data tree is created
+platform plugin resolves inside the PyInstaller bundle, the data tree is created
 outside the install directory, and the dependencies the code actually
 uses are present.
 
@@ -15,20 +15,28 @@ from __future__ import annotations
 
 import platform
 import sys
-from importlib import import_module
+from importlib import import_module, metadata
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from technowb import __version__, paths
+from technowb.app_context import AppContext, open_context
+from technowb.core.permissions import Capability
+from technowb.services.auth import Session
 from technowb.services.weighment_service import WeighmentService
+from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
+from technowb.ui.settings_dialog import SettingsDialog
+from technowb.ui.users_dialog import UsersDialog
 from technowb.ui.weighment_screen import WeighmentScreen
 
 # Dependencies the code genuinely imports today, and which MUST therefore be
@@ -42,37 +50,69 @@ from technowb.ui.weighment_screen import WeighmentScreen
 # against defect D30 -- the predecessor shipped a build whose Reports window
 # failed while everything else worked, because a dependency was missing from
 # the bundle and nothing checked.
-REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (("PySide6", "UI"),)
+REQUIRED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
+    ("PySide6", "UI"),
+    # Phase 2. Imported by adapters/db/*, which app_context wires at start-up.
+    ("sqlalchemy", "database"),
+    # Phase 2. `open_context` runs `alembic upgrade head` before opening the
+    # database, so a build without it cannot start at all.
+    ("alembic", "schema migrations"),
+    # Phase 3. Imported by adapters/reportlab_tickets/*.
+    ("reportlab", "ticket and report PDFs"),
+    # Phase 4. Imported *inside a function* in adapters/serial_indicator, so
+    # static analysis can miss it -- which is the exact shape of defect D30.
+    ("serial", "weight indicator"),
+    # Phase 6. Imported by services/auth for Argon2id hashing.
+    ("argon2", "password hashing"),
+)
 
 # Declared in pyproject.toml for phases still to come. Reported for
 # visibility, but their absence from a packaged build is expected and is not
-# a failure -- no code imports them yet, so Nuitka correctly leaves them out.
+# a failure -- no code imports them yet, so PyInstaller correctly leaves them out.
 #
 # Bundling these before anything uses them cost 123.9 MB of compiled Python
 # and took the bundle from 65.3 MB to 356.8 MB. Measured, not theorised.
 PLANNED_DEPENDENCIES: tuple[tuple[str, str], ...] = (
-    ("sqlalchemy", "database -- phase 2"),
-    ("alembic", "schema migrations -- phase 2"),
-    ("reportlab", "ticket and report PDFs -- phase 3"),
-    ("serial", "weight indicator -- phase 4"),
     ("cv2", "cameras -- phase 9"),
     ("pypdfium2", "printing -- phase 9"),
     ("win32print", "printer selection -- phase 9"),
     ("openpyxl", "Excel export -- phase 7"),
     ("lxml", "Tally export -- phase 8"),
     ("cryptography", "licence verification -- phase 10"),
-    ("argon2", "password hashing -- phase 6"),
 )
+
+
+# Import name -> distribution name, where they differ. The version is read
+# from the installed metadata rather than from a `__version__` attribute:
+# argon2-cffi has deprecated its attribute, several of these never had one,
+# and the attribute is the module's opinion while the metadata is what pip
+# actually installed -- which is the question `--check` is asking.
+_DISTRIBUTIONS: dict[str, str] = {
+    # PySide6 installs as PySide6-Essentials (+ PySide6-Addons, which the
+    # build excludes); there is no distribution called plain "PySide6".
+    "PySide6": "PySide6-Essentials",
+    "cv2": "opencv-python-headless",
+    "serial": "pyserial",
+    "win32print": "pywin32",
+    "argon2": "argon2-cffi",
+    "lxml": "lxml",
+}
 
 
 def _probe(module_name: str) -> tuple[bool, str]:
     """Import one module. Returns (present, version-or-error)."""
     try:
-        module = import_module(module_name)
+        import_module(module_name)
     except ImportError as exc:
         return False, str(exc)
-    version = getattr(module, "__version__", "") or getattr(module, "VERSION", "")
-    return True, str(version)
+
+    distribution = _DISTRIBUTIONS.get(module_name, module_name)
+    try:
+        return True, metadata.version(distribution)
+    except metadata.PackageNotFoundError:
+        # A frozen build may carry the module without its .dist-info. The
+        # module imported, which is what the D30 gate is really testing.
+        return True, "(version unavailable)"
 
 
 def check_dependencies() -> tuple[list[str], int]:
@@ -128,9 +168,20 @@ def _environment_report() -> str:
 class MainWindow(QMainWindow):
     """The application window. Hosts the weighment screen."""
 
-    def __init__(self, *, simulated: bool = False) -> None:
+    def __init__(
+        self,
+        context: AppContext,
+        session: Session,
+        *,
+        simulated: bool = False,
+    ) -> None:
         super().__init__()
-        self.setWindowTitle(f"technowb {__version__}")
+        self._context = context
+        self._session = session
+        #: Set when the user signs out, so `run` knows to offer the login
+        #: dialog again rather than exiting the process.
+        self.signed_out = False
+        self.setWindowTitle(f"technowb {__version__}  --  {session.full_name}")
         # NFR-304: must work at 1366x768 and above, so the window asks for a
         # size that fits one rather than assuming a large monitor.
         self.resize(1280, 760)
@@ -156,7 +207,75 @@ class MainWindow(QMainWindow):
         self.weighment = WeighmentScreen(self._service)
         self.setCentralWidget(self.weighment)
 
+        self._build_menus()
+        self._show_identity()
+
         indicator.start()  # type: ignore[attr-defined]
+
+    # ----------------------------------------------------------- chrome
+
+    def _build_menus(self) -> None:
+        """FR-302 has two halves, and this is the presentation one.
+
+        An action the signed-in role cannot perform is disabled here *and*
+        refused by the service it calls. Hiding alone is what the predecessor
+        did -- its partial-reset menu entry was hidden from nobody and could
+        delete bills.
+        """
+        bar = self.menuBar()
+
+        file_menu = bar.addMenu("&File")
+        self.action_change_password = QAction("Change my &password...", self)
+        self.action_change_password.triggered.connect(self._change_password)
+        file_menu.addAction(self.action_change_password)
+        file_menu.addSeparator()
+        self.action_sign_out = QAction("Sign &out", self)
+        self.action_sign_out.triggered.connect(self._sign_out)
+        file_menu.addAction(self.action_sign_out)
+        self.action_exit = QAction("E&xit", self)
+        self.action_exit.triggered.connect(self.close)
+        file_menu.addAction(self.action_exit)
+
+        admin_menu = bar.addMenu("&Administration")
+        self.action_settings = QAction("&Settings...", self)
+        self.action_settings.triggered.connect(self._open_settings)
+        self.action_settings.setEnabled(self._session.can(Capability.CHANGE_SETTINGS))
+        admin_menu.addAction(self.action_settings)
+
+        self.action_users = QAction("&Users...", self)
+        self.action_users.triggered.connect(self._open_users)
+        self.action_users.setEnabled(self._session.can(Capability.MANAGE_USERS))
+        admin_menu.addAction(self.action_users)
+
+    def _show_identity(self) -> None:
+        """Who is signed in, permanently visible.
+
+        An operator who cannot see whose name is going on the ticket they are
+        about to print has no way to notice that the previous shift never
+        signed out.
+        """
+        self.statusBar().showMessage(
+            f"Signed in: {self._session.full_name}  ({self._session.role.value})"
+        )
+
+    # ---------------------------------------------------------- actions
+
+    def _open_settings(self) -> None:
+        SettingsDialog(self._context, self._session, self).exec()
+
+    def _open_users(self) -> None:
+        UsersDialog(self._context, self._session, self).exec()
+
+    def _change_password(self) -> None:
+        ChangePasswordDialog(self._context, self._session, parent=self).exec()
+
+    def _sign_out(self) -> None:
+        confirm = QMessageBox.question(self, "Sign out", f"Sign out {self._session.full_name}?")
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self._context.sign_out(self._session)
+        self.signed_out = True
+        self.close()
 
     def closeEvent(self, event: object) -> None:  # noqa: N802 -- Qt's name
         """Release the indicator and the timers.
@@ -212,6 +331,18 @@ def run(*, simulated: bool = False) -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("Techno Scale Weighing Solutions")
 
-    window = MainWindow(simulated=simulated)
-    window.show()
-    return app.exec()
+    with open_context() as context:
+        while True:
+            session = sign_in(context)
+            if session is None:
+                # Cancelled at the login or first-run dialog. Nothing has
+                # started, so this is a clean exit rather than a failure.
+                return 0
+
+            window = MainWindow(context, session, simulated=simulated)
+            window.show()
+            code = app.exec()
+            if not window.signed_out:
+                return code
+            # Signed out deliberately: back to the login dialog, without
+            # restarting the process or reopening the database.

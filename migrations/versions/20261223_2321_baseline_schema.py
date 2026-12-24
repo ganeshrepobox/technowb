@@ -142,6 +142,9 @@ def upgrade() -> None:
         sa.Column("old_value", sa.Text(), nullable=True),
         sa.Column("new_value", sa.Text(), nullable=True),
         sa.Column("reason", sa.Text(), nullable=True),
+        # FR-303: when a Supervisor authorises an Operator's action, both
+        # names must appear or the override is effectively anonymous.
+        sa.Column("approved_by", sa.String(length=64), nullable=True),
         sa.ForeignKeyConstraint(
             ["user_id"],
             ["users.id"],

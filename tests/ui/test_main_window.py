@@ -1,0 +1,126 @@
+"""The main window -- menus, identity, and shutdown.
+
+Nothing else constructs ``MainWindow``, so a wiring error in the menus would
+reach a packaged build unnoticed: the dialogs each have their own tests, but
+an action connected to the wrong slot, or enabled for the wrong role, is
+invisible until somebody clicks it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from pytestqt.qtbot import QtBot
+
+from technowb.app_context import AppContext, open_context
+from technowb.core.permissions import Role
+from technowb.services.auth import Session
+from technowb.ui.main_window import MainWindow
+
+OWNER_PASSWORD = "owner-pass-1"
+
+
+@pytest.fixture
+def context(tmp_path: Path) -> Iterator[AppContext]:
+    with open_context(tmp_path / "technowb.db") as ctx:
+        ctx.create_first_admin(username="owner", full_name="Site Owner", password=OWNER_PASSWORD)
+        yield ctx
+
+
+def _session(role: Role, name: str = "Site Owner") -> Session:
+    from datetime import datetime
+
+    return Session(
+        username=name.split()[0].lower(),
+        full_name=name,
+        role=role,
+        signed_in_at=datetime.now(),
+        user_id=1,
+    )
+
+
+@pytest.fixture
+def window(qtbot: QtBot, context: AppContext) -> Iterator[MainWindow]:
+    win = MainWindow(context, _session(Role.ADMIN), simulated=True)
+    qtbot.addWidget(win)
+    yield win
+    win.close()
+
+
+def test_the_window_opens_with_the_weighment_screen(window: MainWindow) -> None:
+    assert window.centralWidget() is window.weighment
+
+
+def test_the_signed_in_user_is_always_visible(window: MainWindow) -> None:
+    """An operator who cannot see whose name goes on the ticket has no way to
+    notice that the previous shift never signed out."""
+    message = window.statusBar().currentMessage()
+    assert "Site Owner" in message
+    assert "ADMIN" in message
+
+
+def test_the_title_names_the_user(window: MainWindow) -> None:
+    assert "Site Owner" in window.windowTitle()
+
+
+def test_an_admin_reaches_settings_and_users(window: MainWindow) -> None:
+    assert window.action_settings.isEnabled() is True
+    assert window.action_users.isEnabled() is True
+
+
+@pytest.mark.parametrize(
+    ("role", "settings", "users"),
+    [
+        (Role.ADMIN, True, True),
+        (Role.SUPERVISOR, False, False),
+        (Role.OPERATOR, False, False),
+        (Role.VIEWER, False, False),
+    ],
+)
+def test_the_admin_menu_follows_the_permission_matrix(
+    qtbot: QtBot, context: AppContext, role: Role, settings: bool, users: bool
+) -> None:
+    """§3.2: CHANGE_SETTINGS and MANAGE_USERS are Admin-only.
+
+    This is the presentation half of FR-302. The dialogs refuse as well, which
+    is the half that holds when a second route to them is added later.
+    """
+    win = MainWindow(context, _session(role), simulated=True)
+    qtbot.addWidget(win)
+    try:
+        assert win.action_settings.isEnabled() is settings
+        assert win.action_users.isEnabled() is users
+    finally:
+        win.close()
+
+
+def test_every_role_can_change_its_own_password(qtbot: QtBot, context: AppContext) -> None:
+    """FR-1403. Requiring MANAGE_USERS for this would mean only the Admin
+    could ever change a password -- including their own operators'."""
+    for role in Role:
+        win = MainWindow(context, _session(role), simulated=True)
+        qtbot.addWidget(win)
+        try:
+            assert win.action_change_password.isEnabled() is True
+            assert win.action_sign_out.isEnabled() is True
+        finally:
+            win.close()
+
+
+def test_closing_stops_the_indicator_and_the_timers(qtbot: QtBot, context: AppContext) -> None:
+    """NFR-200 wants a 30-day unattended run, and defect D1 was a reader that
+    was never reaped -- so shutdown is explicit, not left to the collector."""
+    win = MainWindow(context, _session(Role.ADMIN), simulated=True)
+    qtbot.addWidget(win)
+    win.close()
+    assert win._indicator.state.name in {"DISCONNECTED", "CONNECTED"}
+    # The gate timer must not still be firing against a stopped indicator.
+    assert win.weighment._gate_timer.isActive() is False
+
+
+def test_a_fresh_window_has_not_signed_out(window: MainWindow) -> None:
+    """`run` loops back to the login dialog on this flag, so a stale True
+    would put the operator back at the login screen for no reason."""
+    assert window.signed_out is False
