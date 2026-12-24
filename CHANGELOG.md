@@ -4,6 +4,26 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Added — phase 4: the weight indicator
+
+- `core/weight_frames.py` — the four framing modes (STX/ETX, CR, LF, CRLF and
+  the unframed 25 ms burst), ported from the predecessor because they are on
+  the keep-list (K1, K2). Pure: bytes and a timestamp in, frames out, so every
+  rule is tested without hardware — which the predecessor's version was not.
+- Interpretation of the indicator's own ST/US status word (FR-506), which the
+  predecessor's regex discarded. Matched on word boundaries so a material code
+  like `DUST` is not read as a stability flag.
+- `adapters/serial_indicator.py` — the connection state machine
+  (DISCONNECTED/CONNECTING/CONNECTED/STALE/RECONNECTING) with exponential
+  backoff (FR-524) and the STALE state that drives the OFFLINE alarm and
+  disables capture (FR-522, FR-523).
+- `adapters/fake_indicator.py` — the simulator (FR-527), with realistic
+  settling curves. Every reading is flagged simulated (FR-528). `arrival_`,
+  `departure_` and `weighment_cycle` produce a whole two-visit weighment.
+- Full serial configuration: data bits, parity, stop bits and flow control
+  (FR-500). The predecessor hard-coded 8-N-1.
+- Port discovery with descriptions (FR-501).
+
 ### Added — phase 3: ticket rendering (all 8 layouts ported, 0 verified)
 
 - `ports/ticket_renderer.py` — the rendering port and a flat `TicketView`, so

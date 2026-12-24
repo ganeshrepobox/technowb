@@ -91,7 +91,8 @@ Use the `release` skill for a real release — it has the full checklist.
 | 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
 | 3 — port the eight ReportLab layouts | **all 8 ported, 0 verified.** See Blocked work. |
-| 4 — serial adapter, simulator, stability gate, offline alarm | **next** |
+| 4 — serial adapter, simulator, stability gate, offline alarm | **done**. Framing ported, D1 fixed and pinned by tests. |
+| 5 — the weighment UI, all four modes | **next** |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
@@ -114,6 +115,18 @@ the **database**, not application code, because the requirements say so:
 float. SQLite has no DECIMAL, and FR-1603 says exact. Passing a float to a
 money column raises rather than converting, so the violation surfaces where
 it happened.
+
+`core/weight_frames.py` holds the serial framing, ported from the
+predecessor because it is on the keep-list (K1, K2) — four framing modes
+tried in order, so the product works across indicator brands without
+per-brand configuration. **Do not replace it with a brand-specific
+parser.** It is pure: bytes and a timestamp in, frames out, so every rule
+is tested without hardware.
+
+`adapters/fake_indicator.py` is the simulator. Run the app with it and the
+whole weighment flow works with no hardware attached — that is a product
+requirement (FR-527), not a convenience: without it the software cannot be
+demonstrated to a prospect or tested in CI.
 
 **Rounding is half-up, never banker's.** Python's `round()` rounds half to
 even, so `round(1236.5)` is 1236. For weights and money that is wrong, and
