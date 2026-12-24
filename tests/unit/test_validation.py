@@ -126,8 +126,28 @@ class TestRule5RangeAndCapacity:
 
 
 class TestRule6NetAboveZero:
-    def test_missing_second_weight_blocks_a_two_visit_save(self) -> None:
+    def test_a_two_visit_first_visit_needs_no_second_weight(self) -> None:
+        """§4.3 step 4: the first visit saves as PENDING.
+
+        This test previously asserted the opposite, which made the primary
+        mode of a weighbridge impossible to save -- caught only when the save
+        path was wired end to end.
+        """
         result = validate_for_save(complete_draft(second_weight=None))
+        assert result.can_save
+
+    def test_a_two_visit_return_visit_requires_the_second_weight(self) -> None:
+        """The same draft on the visit that completes the ticket."""
+        result = validate_for_save(complete_draft(second_weight=None), completing=True)
+        assert not result.can_save
+        assert 6 in rules_hit(result, Severity.BLOCKING)
+
+    def test_a_single_visit_always_requires_both_weights(self) -> None:
+        """Both are typed in one go, so a missing second is an error however
+        the save was reached (FR-403, defect D3)."""
+        result = validate_for_save(
+            complete_draft(ticket_type=TicketType.SINGLE_VISIT, second_weight=None)
+        )
         assert not result.can_save
         assert 6 in rules_hit(result, Severity.BLOCKING)
 

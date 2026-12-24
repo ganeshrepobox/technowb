@@ -143,6 +143,7 @@ def _check_numeric(
 def validate_for_save(
     draft: TicketDraft,
     *,
+    completing: bool = False,
     limits: WeightLimits | None = None,
     vehicle_pattern: str = DEFAULT_VEHICLE_PATTERN,
     goods_trading_enabled: bool = False,
@@ -165,6 +166,16 @@ def validate_for_save(
         TicketType.SINGLE_VISIT,
         TicketType.WEIGH_ONLY,
     )
+    # A SINGLE_VISIT ticket has both weights typed in one go, so a missing
+    # second weight is always an error. A TWO_VISIT ticket legitimately has
+    # only the first weight on the first visit -- §4.3 step 4 saves it as
+    # PENDING -- so the second weight is required only on the visit that
+    # completes it. Demanding it unconditionally made the primary mode of a
+    # weighbridge impossible to save.
+    needs_second = mode is TicketType.SINGLE_VISIT or (mode is TicketType.TWO_VISIT and completing)
+    # The net check runs whenever both weights are present, whatever the
+    # mode: two equal weights mean nothing was loaded, and that is wrong on
+    # a first visit as surely as on a completing one.
     needs_net = mode in (TicketType.TWO_VISIT, TicketType.SINGLE_VISIT)
 
     # Rule 1 -- vehicle number present.
@@ -252,9 +263,12 @@ def validate_for_save(
     # Rule 6 -- second weight present and net above zero.
     if needs_net:
         if _is_blank(draft.second_weight):
-            issues.append(
-                ValidationIssue(6, Severity.BLOCKING, "second_weight", "Second weight is required")
-            )
+            if needs_second:
+                issues.append(
+                    ValidationIssue(
+                        6, Severity.BLOCKING, "second_weight", "Second weight is required"
+                    )
+                )
         elif not _is_blank(draft.first_weight):
             try:
                 net = net_from_two_weights(draft.first_weight, draft.second_weight)

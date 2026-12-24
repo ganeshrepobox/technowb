@@ -13,6 +13,7 @@ from a development run -- which is how defect D30 shipped.
 
 from __future__ import annotations
 
+import logging
 import platform
 import sys
 from importlib import import_module, metadata
@@ -33,11 +34,14 @@ from technowb import __version__, paths
 from technowb.app_context import AppContext, open_context
 from technowb.core.permissions import Capability
 from technowb.services.auth import Session
+from technowb.services.weighment_save import WeighmentSaver
 from technowb.services.weighment_service import WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
 from technowb.ui.settings_dialog import SettingsDialog
 from technowb.ui.users_dialog import UsersDialog
 from technowb.ui.weighment_screen import WeighmentScreen
+
+log = logging.getLogger(__name__)
 
 # Dependencies the code genuinely imports today, and which MUST therefore be
 # present in a packaged build. `--check` fails if any is missing.
@@ -201,11 +205,29 @@ class MainWindow(QMainWindow):
             indicator = SerialWeightIndicator()
 
         self._indicator = indicator
-        self._service = WeighmentService(indicator=indicator)  # type: ignore[arg-type]
+        # Built from the site's settings rather than from constructor
+        # defaults. Without this a site could configure a 40-tonne capacity
+        # and still be warned at 60: the setting exists, the dialog writes
+        # it, and nothing read it.
+        self._service = WeighmentService(
+            indicator=indicator,  # type: ignore[arg-type]
+            limits=context.weight_limits(),
+            stability_config=context.stability_config(),
+            gst=context.gst_policy(),
+            goods_trading_enabled=context.settings.flag("charges.goods_trading"),
+            mandatory_field_names=context.mandatory_field_names(),
+        )
         # NOT `self.screen` -- QWidget.screen() already exists and returns a
         # QScreen, so assigning over it shadows a Qt method.
         self.weighment = WeighmentScreen(self._service)
         self.setCentralWidget(self.weighment)
+        self.weighment.save_requested.connect(self._on_save)
+        self.weighment.form.vehicle_number.editingFinished.connect(self._offer_pending)
+
+        #: The PENDING ticket being completed, if the operator is on a second
+        #: visit. FR-702 keeps that as one row, so the save updates this
+        #: rather than inserting another.
+        self._resuming: object | None = None
 
         self._build_menus()
         self._show_identity()
@@ -256,6 +278,87 @@ class MainWindow(QMainWindow):
         """
         self.statusBar().showMessage(
             f"Signed in: {self._session.full_name}  ({self._session.role.value})"
+        )
+
+    # ------------------------------------------------------------- save
+
+    def _saver(self) -> WeighmentSaver:
+        """Built per save, so a settings change reaches the next weighment."""
+        from technowb.adapters.reportlab_tickets.renderer import ReportLabTicketRenderer
+        from technowb.ports.ticket_renderer import CompanyHeader, PrintLayout
+
+        settings = self._context.settings
+        return WeighmentSaver(
+            weighment=self._service,
+            tickets=self._context.ticket_service(),
+            renderer=ReportLabTicketRenderer(),
+            company=CompanyHeader(
+                name=settings.text("company.name"),
+                address=settings.text("company.address"),
+                gstin=settings.text("company.gstin"),
+                phone=settings.text("company.phone"),
+            ),
+            layout=PrintLayout(settings.text("printing.layout")),
+            slips_dir=paths.data_root() / "slips",
+            commit=self._context.commit,
+            rollback=self._context.rollback,
+        )
+
+    def _on_save(self) -> None:
+        """FR-409: the weighment is written and the slip produced.
+
+        A refusal is shown and nothing is written. The operator keeps what
+        they typed -- re-entering a whole ticket because one field was wrong
+        is how the predecessor's save was experienced.
+        """
+        try:
+            outcome = self._saver().save(self._session, existing=self._resuming)  # type: ignore[arg-type]
+        except Exception as exc:
+            log.exception("save failed")
+            QMessageBox.warning(self, "Could not save", str(exc), QMessageBox.StandardButton.Ok)
+            return
+
+        self.statusBar().showMessage(outcome.message, 15000)
+        if outcome.warning:
+            QMessageBox.warning(
+                self, "Ticket saved", outcome.warning, QMessageBox.StandardButton.Ok
+            )
+        self._resuming = None
+        self.weighment.reset()
+
+    def _offer_pending(self) -> None:
+        """BR-400: a vehicle with an open ticket completes it.
+
+        Looked up when the operator leaves the vehicle field, which is the
+        moment they have told us which truck it is and before they have typed
+        anything that a restore would overwrite.
+        """
+        number = self.weighment.form.vehicle_number.text().strip()
+        if not number or self._resuming is not None:
+            return
+        try:
+            open_ticket = self._context.ticket_service().open_ticket_for(number)
+        except Exception:
+            log.exception("could not look up the open ticket for %s", number)
+            return
+        if open_ticket is None:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Open ticket for this vehicle",
+            f"{number} has open ticket {open_ticket.ticket_number} from "
+            f"{open_ticket.created_at:%d-%m-%Y %H:%M} with first weight "
+            f"{open_ticket.first_weight_kg} kg.\n\nComplete it now?",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._resuming = open_ticket
+        self._service.draft.first_weight = open_ticket.first_weight_kg
+        self.weighment.form.show_weights()
+        self.statusBar().showMessage(
+            f"Completing ticket {open_ticket.ticket_number}. Capture the second weight.",
+            0,
         )
 
     # ---------------------------------------------------------- actions

@@ -383,7 +383,11 @@ _SPECS: tuple[SettingSpec, ...] = (
         "numbering.padding_width",
         _G.NUMBERING,
         _K.INTEGER,
-        "5",
+        # 6, as §7 specifies and its worked example shows (TSW/26-27/000147).
+        # This read 5, which disagreed with both the document and
+        # core.numbering's own default -- so the format a fresh site got
+        # depended on which of the two happened to supply the value.
+        "6",
         "Zero padding width",
         minimum="1",
         maximum="12",

@@ -33,14 +33,21 @@ from sqlalchemy.orm import Session as DbSession
 
 from technowb import paths
 from technowb.adapters.db.engine import create_database_engine, create_session_factory
+from technowb.adapters.db.masters_repository import MastersRepository
 from technowb.adapters.db.models import User
 from technowb.adapters.db.repositories import (
     SqlAuditSink,
     SqlSettingsStore,
     SqlUserRepository,
 )
+from technowb.adapters.db.ticket_repository import TicketRepository
 from technowb.adapters.dpapi_secrets import DpapiSecretProtector, dpapi_available
+from technowb.core.numbering import NumberingError, TicketNumberFormat
 from technowb.core.permissions import Role
+from technowb.core.settings_registry import SettingGroup, group_specs
+from technowb.core.stability import StabilityConfig
+from technowb.core.types import GstTreatment
+from technowb.core.validation import WeightLimits
 from technowb.services.audit import AuditEvent, AuditTrail
 from technowb.services.auth import (
     AuthenticationError,
@@ -51,7 +58,9 @@ from technowb.services.auth import (
     needs_rehash,
 )
 from technowb.services.settings_service import SettingsService
+from technowb.services.ticket_service import MasterPolicy, TicketService
 from technowb.services.user_service import UserService
+from technowb.services.weighment_service import GstPolicy
 
 __all__ = ["AppContext", "migrations_config", "open_context"]
 
@@ -177,6 +186,98 @@ class AppContext:
     def sign_out(self, session: Session) -> None:
         self.audit.record(session, AuditEvent.LOGOUT, f"{session.username} signed out")
         self.db.commit()
+
+    # ------------------------------------------------ site configuration
+    #
+    # Everything below turns settings into the value objects the services
+    # take. Without it the services run on their constructor defaults, which
+    # is how a site can configure a 40-tonne capacity and still be warned at
+    # 60: the setting exists, the dialog writes it, and nothing reads it.
+
+    def weight_limits(self) -> WeightLimits:
+        """FR-511 to FR-513."""
+        return WeightLimits(
+            minimum_kg=self.settings.integer("weighbridge.range_min_kg"),
+            maximum_kg=self.settings.integer("weighbridge.range_max_kg"),
+            rated_capacity_kg=self.settings.integer("weighbridge.capacity_kg"),
+            minimum_ticketable_kg=self.settings.integer("weighbridge.minimum_ticketable_kg"),
+        )
+
+    def stability_config(self) -> StabilityConfig:
+        """FR-506, FR-507. Bridge damping varies; both values are per-site."""
+        return StabilityConfig(
+            tolerance_kg=self.settings.integer("indicator.stability_tolerance_kg"),
+            hold_seconds=float(self.settings.decimal("indicator.stability_hold_seconds")),
+        )
+
+    def gst_policy(self) -> GstPolicy:
+        """FR-1003, FR-1104."""
+        return GstPolicy(
+            enabled=self.settings.flag("charges.gst_enabled"),
+            rate_percent=self.settings.decimal("charges.gst_rate_percent"),
+            treatment=GstTreatment(self.settings.text("charges.gst_treatment")),
+            inter_state=self.settings.text("charges.gst_split") == "IGST",
+        )
+
+    def mandatory_field_names(self) -> frozenset[str]:
+        """FR-600. Only the fields a site has switched on are checked.
+
+        The registry key is `mandatory.<draft field>`, so the mapping is the
+        key's own suffix rather than a second table that can disagree with it.
+        """
+        return frozenset(
+            spec.key.split(".", 1)[1]
+            for spec in group_specs(SettingGroup.MANDATORY)
+            if self.settings.flag(spec.key)
+        )
+
+    def number_format(self) -> TicketNumberFormat:
+        """FR-700, FR-701.
+
+        A site that has not set a prefix gets `TSW`, because a ticket number
+        must exist before the first weighment and refusing to start over an
+        unset setting would strand a new installation.
+        """
+        prefix = self.settings.text("company.site_prefix").strip().upper() or "TSW"
+        try:
+            return TicketNumberFormat(
+                site_prefix=prefix,
+                separator=self.settings.text("numbering.separator") or "/",
+                include_financial_year=self.settings.flag("numbering.include_financial_year"),
+                financial_year_start_month=self.settings.integer(
+                    "numbering.financial_year_start_month"
+                ),
+                sequence_width=self.settings.integer("numbering.padding_width"),
+            )
+        except NumberingError:
+            log.exception(
+                "the configured ticket number format is invalid; falling back to the "
+                "default so weighing can continue. Correct it in Settings."
+            )
+            return TicketNumberFormat(site_prefix="TSW")
+
+    def master_policy(self) -> MasterPolicy:
+        """FR-907: which masters an operator may create mid-weighment."""
+        return MasterPolicy(
+            vehicles=self.settings.flag("masters.auto_create_vehicle"),
+            parties=self.settings.flag("masters.auto_create_party"),
+            materials=self.settings.flag("masters.auto_create_material"),
+            products=self.settings.flag("masters.auto_create_material"),
+            containers=True,
+            locations=True,
+        )
+
+    def ticket_service(self) -> TicketService:
+        """Built per call, so a settings change takes effect on the next
+        weighment rather than at the next restart."""
+        return TicketService(
+            tickets=TicketRepository(self.db),
+            masters=MastersRepository(self.db),
+            audit=self.audit,
+            clock=_now,
+            number_format=self.number_format(),
+            policy=self.master_policy(),
+        )
 
     # ---------------------------------------------------------- policy
 

@@ -388,9 +388,16 @@ class WeighmentService:
         party_outstanding: Decimal | None = None,
         party_credit_limit: Decimal | None = None,
     ) -> ValidationResult:
-        """Run the §4.8 chain against the current draft."""
+        """Run the §4.8 chain against the current draft.
+
+        ``completing`` tells rule 6 whether a second weight is due. A
+        two-visit ticket on its first visit has only the first weight and
+        saves as PENDING (§4.3); the same draft on the return visit must
+        have both.
+        """
         return validate_for_save(
             self.draft,
+            completing=self.pending_ticket_number is not None,
             limits=self.limits,
             goods_trading_enabled=self.goods_trading_enabled,
             party_outstanding=party_outstanding,
