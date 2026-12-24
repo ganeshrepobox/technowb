@@ -92,7 +92,7 @@ Use the `release` skill for a real release — it has the full checklist.
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
 | 3 — port the eight ReportLab layouts | **all 8 ported, 0 verified.** See Blocked work. |
 | 4 — serial adapter, simulator, stability gate, offline alarm | **done**. Framing ported, D1 fixed and pinned by tests. |
-| 5 — the weighment UI, all four modes | **next** |
+| 5 — the weighment UI, all four modes | **in progress.** Service layer done (98%); widgets next. |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
@@ -104,6 +104,13 @@ Use the `release` skill for a real release — it has the full checklist.
 | `stability.py` | The capture gate (§5.4) |
 | `validation.py` | The ten-rule save chain (§4.8) |
 | `weighment.py` | The lifecycle state machine and pending ageing (§4.1, §4.7) |
+
+`services/weighment_service.py` decides **what the operator may do right
+now** — whether capture is permitted and why not, which mode applies, what
+the weight panel shows. It is **Qt-free on purpose**: widgets render that
+state and send it events, and contain no business logic. Put a rule in a
+widget and it becomes untestable, which is how the predecessor ended up
+unable to retrofit a stability gate.
 
 `adapters/db/` holds the schema (§16.2). Three things there are enforced by
 the **database**, not application code, because the requirements say so:

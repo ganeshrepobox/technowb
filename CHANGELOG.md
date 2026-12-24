@@ -4,6 +4,25 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Added — phase 5: weighment orchestration (service layer)
+
+- `services/weighment_service.py` — the state the cabin screen binds to,
+  deliberately Qt-free so every interaction rule is tested without a UI.
+- `CaptureRefusal` says *why* capture is blocked rather than just disabling
+  the button: offline, in motion, out of range, already captured, no pending
+  ticket. A greyed-out button with no explanation is how an operator ends up
+  power-cycling the indicator.
+- The indicator's own ST/US flag overrides our inference (FR-506): a single
+  `ST` permits capture immediately, and a `US` blocks it even when our own
+  tracker sees a rock-steady number.
+- Supervisor override of the stability gate (FR-510), recorded on the ticket.
+  It deliberately does NOT bypass the offline block — an override is for a
+  moving truck, not a dead indicator.
+- Resuming a pending ticket restores the WHOLE ticket (FR-400). The
+  predecessor restored three fields and silently discarded the material,
+  product, container and locations entered on the first visit.
+- Live net weight and GST breakdown, derived and read-only (FR-411).
+
 ### Added — phase 4: the weight indicator
 
 - `core/weight_frames.py` — the four framing modes (STX/ETX, CR, LF, CRLF and
