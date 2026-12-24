@@ -17,15 +17,15 @@ the old system is switched off or the product is sold to a second site.
 
 ## IN — v1.0 is not done until all of this is true
 
-### Gate 1: an operator can work a shift
+### Gate 1: an operator can work a shift — **CLOSED 24 Dec 2026**
 
 | # | Item | Requirements | State |
 |---|---|---|---|
 | 1.1 | Save wiring — the Save button writes a ticket and prints a slip | FR-400s, FR-1605 | **done** |
 | 1.2 | Pending-ticket resume, including the two-pending chooser | FR-400, BR-409, BR-410, A2, A3 | **done** |
 | 1.3 | Printing path — PDF to a Windows printer | FR-803, FR-804, FR-805 | **done** |
-| 1.4 | Masters UI — vehicles, parties, products, materials, stored tares | §9 (11) | **not started** |
-| 1.5 | Cancel and void UI | §12 (14) | services done, **no UI** |
+| 1.4 | Masters UI — vehicles, parties, products, materials, stored tares | §9 (11) | **done** |
+| 1.5 | Cancel and void UI | §12 (14) | **done** |
 
 ### Gate 2: it is safe to trust with a site's records
 

@@ -39,8 +39,10 @@ from technowb.services.auth import Session
 from technowb.services.weighment_save import WeighmentSaver
 from technowb.services.weighment_service import PendingTicket, WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
+from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
 from technowb.ui.settings_dialog import SettingsDialog
+from technowb.ui.tickets_dialog import TicketsDialog
 from technowb.ui.users_dialog import UsersDialog
 from technowb.ui.weighment_screen import WeighmentScreen
 
@@ -271,6 +273,18 @@ class MainWindow(QMainWindow):
         self.action_settings.setEnabled(self._session.can(Capability.CHANGE_SETTINGS))
         admin_menu.addAction(self.action_settings)
 
+        self.action_masters = QAction("&Master data...", self)
+        self.action_masters.triggered.connect(self._open_masters)
+        self.action_masters.setEnabled(self._session.can(Capability.EDIT_MASTERS))
+        admin_menu.addAction(self.action_masters)
+
+        self.action_tickets = QAction("&Tickets...", self)
+        self.action_tickets.triggered.connect(self._open_tickets)
+        # Everyone who can see a report can see the register; what they may
+        # DO to a ticket is gated inside the dialog and in the service.
+        self.action_tickets.setEnabled(self._session.can(Capability.VIEW_REPORTS))
+        admin_menu.addAction(self.action_tickets)
+
         self.action_users = QAction("&Users...", self)
         self.action_users.triggered.connect(self._open_users)
         self.action_users.setEnabled(self._session.can(Capability.MANAGE_USERS))
@@ -401,6 +415,12 @@ class MainWindow(QMainWindow):
 
     def _open_settings(self) -> None:
         SettingsDialog(self._context, self._session, self).exec()
+
+    def _open_masters(self) -> None:
+        MastersDialog(self._context, self._session, self).exec()
+
+    def _open_tickets(self) -> None:
+        TicketsDialog(self._context, self._session, self).exec()
 
     def _open_users(self) -> None:
         UsersDialog(self._context, self._session, self).exec()
