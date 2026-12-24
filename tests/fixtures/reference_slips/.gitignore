@@ -1,0 +1,4 @@
+# Reference PDFs from the predecessor may contain real customer data.
+# Keep them locally; the PARITY.md record is what is tracked.
+*.pdf
+*.json

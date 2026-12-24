@@ -106,8 +106,37 @@ packages = ["technowb"]
 
 # Qt's generated stubs are not strict-clean; do not let that weaken our own code.
 [[tool.mypy.overrides]]
-module = ["PySide6.*", "cv2.*", "serial.*", "win32print.*", "win32api.*", "pypdfium2.*"]
+# Third-party packages that ship no type stubs and no py.typed marker.
+#
+# These are treated as opaque at the adapter boundary rather than followed
+# into: `follow_untyped_imports` makes mypy descend into them, and strict mode
+# then flags every call as `no-untyped-call` -- 59 errors for wrapping a
+# ReportLab canvas, none of which say anything about our code.
+#
+# Strictness belongs in core/, which has no third-party imports at all
+# (enforced by tests/unit/test_architecture.py). adapters/ is where the
+# untyped world is contained.
+#
+# Keep this list in step with [project.dependencies]. A missing entry fails
+# the build loudly, which is the behaviour we want -- it did exactly that when
+# reportlab was named in the comment but omitted from the array.
+module = [
+    "PySide6.*",
+    "reportlab.*",
+    "cv2.*",
+    "serial.*",
+    "openpyxl.*",
+    "lxml.*",
+    "argon2.*",
+    "pypdfium2.*",
+    "win32print.*",
+    "win32api.*",
+    "win32crypt.*",
+    "win32com.*",
+    "pythoncom.*",
+]
 ignore_missing_imports = true
+disable_error_code = ["import-untyped"]
 
 # ---------------------------------------------------------------------------
 

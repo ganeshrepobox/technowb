@@ -4,6 +4,24 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Added — phase 3: ticket rendering (1 of 8 layouts)
+
+- `ports/ticket_renderer.py` — the rendering port and a flat `TicketView`, so
+  a slip is regenerated from stored data rather than fetched from disk
+  (FR-814). The predecessor could not reprint a ticket whose PDF generation
+  had failed (defect D6).
+- `A4_SINGLE` ported coordinate-for-coordinate from the predecessor's
+  `_draw_a4_single`, with `A5_SINGLE` as the alias it has always been
+  (PRINT-LAYOUTS.md B8). The top-half constraint is preserved (FR-801).
+- The markings the predecessor had no concept of: `REPRINT n`, `CANCELLED`,
+  `SIMULATED`, `TRIAL VERSION` (FR-811, FR-812, FR-528), plus the GST
+  breakdown (FR-1002) and a stored-tare provenance line (BR-403).
+- An unported layout raises rather than falling back to `A4_SINGLE`, so a
+  customer configured for `A4_3` cannot silently receive a different slip.
+- `tests/fixtures/reference_slips/PARITY.md` tracks which layouts have passed
+  overlay verification. None have: the reference slips do not exist, and the
+  predecessor's licence expires 2026-12-31.
+
 ### Added — phase 2: the database
 
 - 15-table schema from section 16.2, with the constraints the requirements

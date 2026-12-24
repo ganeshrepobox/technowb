@@ -90,7 +90,7 @@ Use the `release` skill for a real release — it has the full checklist.
 | 0 — scaffold, CI, packaging, installer | **done**. Packaged build 73.1 MB, ~100 s. |
 | 1 — pure business logic in `core/` | **done**. 98% coverage, no Qt/IO/database. |
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
-| 3 — port the eight ReportLab layouts | **next**, but see Blocked work below |
+| 3 — port the eight ReportLab layouts | **1 of 8 done** (`A4_SINGLE`, plus its `A5_SINGLE` alias). See Blocked work. |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
@@ -128,7 +128,9 @@ load-bearing:
 
 ### Blocked work
 **Print parity verification requires reference slips from the predecessor,
-which do not exist yet.** The old app's licence expires **2026-12-31**, after
+which do not exist yet.** Track status in
+`tests/fixtures/reference_slips/PARITY.md`, which lists exactly what to
+capture. The old app's licence expires **2026-12-31**, after
 which it will not launch and the baseline becomes unobtainable. See the
 `print-parity` skill. Do not consider any layout "done" without an overlay
 comparison.
