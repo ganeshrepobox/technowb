@@ -1,0 +1,30 @@
+{
+  "bill": {
+    "amount": "25307.25",
+    "bill_no": "1041",
+    "container_no": "CNT-7781",
+    "customer": "SRI VENKATESWARA TRADERS",
+    "date": "16-Dec-2026 08:39:35 AM",
+    "fare": "150.00",
+    "first_weight": "32500",
+    "load_location": "KORATTUR YARD",
+    "load_unload": "LOAD",
+    "material": "RIVER SAND",
+    "movement": "IN",
+    "net_weight": "20500",
+    "payment_mode": "CASH",
+    "product": "M SAND",
+    "rate_per_ton": "1234.50",
+    "second_weight": "12000",
+    "status": "COMPLETE",
+    "unload_location": "AMBATTUR SITE 3",
+    "vehicle": "TN38AB1234",
+    "weight": "32500"
+  },
+  "settings": {
+    "company_address": "NO 14 JAYA NAGAR ANNEX, KORATTUR NORTH, CHENNAI 600076",
+    "company_gst": "GSTIN : 12345678901029",
+    "company_name": "TECHNO SCALE WEIGHING SOLUTIONS",
+    "company_phone": "9176220471"
+  }
+}
