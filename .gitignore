@@ -25,7 +25,22 @@ licence/
 
 # Reference material copied from the predecessor (may contain customer data
 # and the licence private material). Kept locally, never pushed.
-reference/
+# `reference/*` rather than `reference/`: git does not descend into an
+# excluded directory, so a negation below it would never be considered.
+reference/*
+# ...with one deliberate exception. `bill_manager.py` is the predecessor's
+# slip-drawing module and is now the ground truth for FR-800: it is what
+# `build_tools/capture_reference_slips.py` rebuilds the committed baseline
+# from, and what every parity question is settled against. The original lives
+# in a folder that is being retired, so a copy removes a single point of
+# failure from part of the release gate.
+#
+# It is exempt on the rule's own terms: it holds no customer data, no
+# credentials, no licence material, no addresses and no network endpoints --
+# only ReportLab canvas calls. Checked before the exception was added, and
+# worth rechecking if anything else from `reference/` is ever exempted.
+!reference/predecessor/
+reference/predecessor/__pycache__/
 
 # Editors / OS
 .vscode/

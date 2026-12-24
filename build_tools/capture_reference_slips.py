@@ -132,7 +132,35 @@ def _camera_images(scratch: Path) -> list[str]:
     return paths
 
 
-def _load_bill_manager(source: Path) -> Any:
+#: Verbatim copy of the predecessor's drawing module, kept in this repository
+#: so the baseline survives the original installation being retired.
+ARCHIVED_MODULE = (
+    Path(__file__).resolve().parent.parent / "reference" / "predecessor" / "bill_manager.py"
+)
+
+
+def _module_path(source: Path | None) -> Path:
+    """The predecessor's drawing module: the live project, or our archive.
+
+    The live project is preferred while it is still on disk, so a capture
+    reflects whatever the site is actually running. The archived copy is the
+    fallback, and becomes the only option once the old installation is gone.
+    """
+    if source is not None:
+        candidate = source / "utils" / "bill_manager.py"
+        if not candidate.is_file():
+            raise SystemExit(f"Not found: {candidate}\nIs --source the predecessor's project root?")
+        return candidate
+    if ARCHIVED_MODULE.is_file():
+        log.info("using the archived copy at %s", ARCHIVED_MODULE)
+        return ARCHIVED_MODULE
+    raise SystemExit(
+        "No predecessor source available. Pass --source pointing at the old "
+        f"project, or restore {ARCHIVED_MODULE}."
+    )
+
+
+def _load_bill_manager(module_path: Path) -> Any:
     """Import the predecessor's ``bill_manager`` without importing its app.
 
     Loaded by file path rather than by adding the project to ``sys.path``:
@@ -140,10 +168,6 @@ def _load_bill_manager(source: Path) -> Any:
     another called ``logger``, either of which could shadow something on a
     normal import.
     """
-    module_path = source / "utils" / "bill_manager.py"
-    if not module_path.is_file():
-        raise SystemExit(f"Not found: {module_path}\nIs --source the predecessor's project root?")
-
     spec = importlib.util.spec_from_file_location("legacy_bill_manager", module_path)
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
         raise SystemExit(f"Could not load {module_path}")
@@ -153,24 +177,41 @@ def _load_bill_manager(source: Path) -> Any:
     return module.BillManager
 
 
-def _settings(source: Path) -> dict[str, str]:
+def _settings(source: Path | None, out: Path) -> dict[str, str]:
     """The site's real header values, so the baseline is the real thing.
 
     A slip rendered with placeholder company details would verify the
     geometry and miss exactly the wrapping bugs that long real addresses
     cause -- and this site's address is long.
+
+    Falls back to the header recorded in the previous capture's manifest, so
+    a rebuild stays comparable with the references already committed even
+    after the predecessor's settings file is gone.
     """
-    path = source / "data" / "settings.json"
-    if not path.is_file():
-        raise SystemExit(f"Not found: {path}")
-    stored = json.loads(path.read_text(encoding="utf-8"))
-    return {key: str(stored.get(key, "") or "") for key in SETTINGS_KEYS}
+    if source is not None:
+        path = source / "data" / "settings.json"
+        if path.is_file():
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            return {key: str(stored.get(key, "") or "") for key in SETTINGS_KEYS}
+        log.warning("no settings at %s; falling back to the recorded header", path)
+
+    manifest = out / "REFERENCE-BILL.json"
+    if manifest.is_file():
+        recorded = json.loads(manifest.read_text(encoding="utf-8")).get("settings", {})
+        if all(key in recorded for key in SETTINGS_KEYS):
+            log.info("using the company header recorded in %s", manifest.name)
+            return {key: str(recorded[key] or "") for key in SETTINGS_KEYS}
+
+    raise SystemExit(
+        "No company header available: pass --source pointing at the old "
+        f"project, or keep {manifest} from the previous capture."
+    )
 
 
-def capture(source: Path, out: Path) -> int:
+def capture(source: Path | None, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    bill_manager_class = _load_bill_manager(source)
-    settings = _settings(source)
+    bill_manager_class = _load_bill_manager(_module_path(source))
+    settings = _settings(source, out)
     log.info("company header: %s", settings["company_name"])
 
     failures = 0
@@ -216,8 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--source",
         type=Path,
-        required=True,
-        help="the predecessor's project root (the folder holding utils/bill_manager.py)",
+        help="the predecessor's project root (the folder holding utils/bill_manager.py). "
+        "Omit to use the archived copy in reference/predecessor/.",
     )
     parser.add_argument(
         "--out",
@@ -228,7 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    failures = capture(args.source.resolve(), args.out.resolve())
+    failures = capture(
+        args.source.resolve() if args.source is not None else None, args.out.resolve()
+    )
     if failures:
         print(f"\nFAILED: {failures} layout(s) did not produce a reference slip.")
         return 1

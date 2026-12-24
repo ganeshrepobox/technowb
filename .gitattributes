@@ -12,3 +12,9 @@
 *.jpg  binary
 *.pdf  binary
 *.xlsx binary
+
+# The predecessor's drawing module is a reference artefact, not source we
+# maintain. Stored with its original bytes -- no line-ending normalisation --
+# so "verbatim copy" in reference/predecessor/README.md is literally true and
+# a later diff against the original shows only real changes.
+reference/predecessor/bill_manager.py -text

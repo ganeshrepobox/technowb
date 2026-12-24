@@ -74,6 +74,11 @@ technowb = ["resources/*"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# A verbatim copy of the predecessor's slip-drawing module, kept as the
+# ground truth for FR-800 parity. It is a record of what that program does,
+# not code we maintain -- linting it would invite "fixing" the very accidents
+# parity consists of. See reference/predecessor/README.md.
+extend-exclude = ["reference/"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "PTH", "ARG"]
