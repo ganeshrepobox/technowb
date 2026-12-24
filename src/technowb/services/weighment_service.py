@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -26,7 +26,14 @@ from technowb.core.calculations import (
     round_kg,
 )
 from technowb.core.stability import StabilityConfig, StabilityState, StabilityTracker
-from technowb.core.types import GstTreatment, PaymentMode, TicketStatus, TicketType
+from technowb.core.types import (
+    GstTreatment,
+    LoadUnload,
+    Movement,
+    PaymentMode,
+    TicketStatus,
+    TicketType,
+)
 from technowb.core.validation import (
     TicketDraft,
     ValidationResult,
@@ -98,6 +105,7 @@ class PendingTicket:
     ticket_number: str
     vehicle_number: str
     first_weight_kg: int
+    first_weight_at: datetime | None = None
     party_name: str = ""
     product: str = ""
     material: str = ""
@@ -105,7 +113,24 @@ class PendingTicket:
     load_location: str = ""
     unload_location: str = ""
     transporter: str = ""
+    driver_name: str = ""
+    movement: Movement | None = None
+    load_unload: LoadUnload | None = None
     payment_mode: PaymentMode | None = None
+    rate_per_tonne: Decimal | None = None
+    weighment_charge: Decimal | None = None
+    remarks: str = ""
+
+    def age(self, now: datetime) -> timedelta | None:
+        """How long this truck has been on site -- BR-410, FR-406.
+
+        The chooser shows it because an operator picking between two tickets
+        for the same vehicle otherwise has nothing to tell them apart, and
+        the older one is usually the one that was forgotten.
+        """
+        if self.first_weight_at is None:
+            return None
+        return now - self.first_weight_at
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +471,30 @@ class WeighmentService:
         self.draft.first_weight = pending.first_weight_kg
         self.draft.second_weight = None
         self.draft.vehicle_number = pending.vehicle_number
+
+        # Every descriptive field, not a chosen few. This method previously
+        # restored the first weight, the vehicle and the payment mode while
+        # its docstring claimed otherwise -- the predecessor's defect with a
+        # comment denying it.
+        self.draft.party = pending.party_name
+        self.draft.product = pending.product
+        self.draft.material = pending.material
+        self.draft.container_no = pending.container_no
+        self.draft.load_location = pending.load_location
+        self.draft.unload_location = pending.unload_location
+        self.draft.transporter = pending.transporter
+        self.draft.driver_name = pending.driver_name
+        self.draft.remarks = pending.remarks
+        if pending.movement is not None:
+            self.draft.movement = pending.movement
+        if pending.load_unload is not None:
+            self.draft.load_unload = pending.load_unload
         if pending.payment_mode is not None:
             self.draft.payment_mode = pending.payment_mode
+        if pending.rate_per_tonne is not None:
+            self.draft.rate_per_tonne = pending.rate_per_tonne
+        if pending.weighment_charge is not None:
+            self.draft.weighment_charge = pending.weighment_charge
+
+        self.refresh_mandatory_fields()
         self.restored = pending

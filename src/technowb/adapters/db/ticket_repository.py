@@ -111,14 +111,26 @@ class TicketRepository:
         accumulated two completes them in the order they were created rather
         than stranding the older one forever.
         """
-        return self.db.scalars(
-            select(Ticket)
-            .where(
-                Ticket.vehicle_id == vehicle_id,
-                Ticket.status == TicketStatus.PENDING.value,
+        open_tickets = self.all_open_for_vehicle(vehicle_id)
+        return open_tickets[0] if open_tickets else None
+
+    def all_open_for_vehicle(self, vehicle_id: int) -> list[Ticket]:
+        """Every open ticket for this vehicle, oldest first -- BR-409.
+
+        More than one is permitted and happens: a tipper that brings two
+        loads before returning for either weigh-out. BR-410 then makes the
+        operator choose, which is only possible if they can all be listed.
+        """
+        return list(
+            self.db.scalars(
+                select(Ticket)
+                .where(
+                    Ticket.vehicle_id == vehicle_id,
+                    Ticket.status == TicketStatus.PENDING.value,
+                )
+                .order_by(Ticket.created_at)
             )
-            .order_by(Ticket.created_at)
-        ).first()
+        )
 
     def pending(self) -> list[Ticket]:
         """Every open ticket, oldest first -- FR-405, FR-1116."""

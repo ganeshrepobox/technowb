@@ -342,6 +342,29 @@ class Ticket(Base):
         back_populates="ticket", cascade="all, delete-orphan"
     )
 
+    # The masters behind the foreign keys. Schema-neutral -- the columns and
+    # constraints already existed -- but without them a saved ticket cannot
+    # be read back as anything but a row of integers, which is what FR-400's
+    # "restore the full ticket" and §11's grouped reports both need.
+    #
+    # `foreign_keys` is given explicitly where a table is referenced twice:
+    # two locations and two users. SQLAlchemy cannot guess which column a
+    # relationship means, and guesses wrongly at import time rather than
+    # failing at the point of use.
+    vehicle: Mapped[Vehicle] = relationship(foreign_keys=[vehicle_id], lazy="joined")
+    party: Mapped[Party | None] = relationship(foreign_keys=[party_id], lazy="joined")
+    product: Mapped[Product | None] = relationship(foreign_keys=[product_id], lazy="joined")
+    material: Mapped[Material | None] = relationship(foreign_keys=[material_id], lazy="joined")
+    container: Mapped[Container | None] = relationship(foreign_keys=[container_id], lazy="joined")
+    load_location: Mapped[Location | None] = relationship(
+        foreign_keys=[load_location_id], lazy="joined"
+    )
+    unload_location: Mapped[Location | None] = relationship(
+        foreign_keys=[unload_location_id], lazy="joined"
+    )
+    operator: Mapped[User] = relationship(foreign_keys=[operator_id], lazy="joined")
+    cancelled_by: Mapped[User | None] = relationship(foreign_keys=[cancelled_by_id], lazy="joined")
+
     __table_args__ = (
         # FR-1602: the indices reports depend on. Without these, NFR-103's
         # 100,000-ticket five-second target is unreachable.

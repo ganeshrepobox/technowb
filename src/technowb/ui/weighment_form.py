@@ -310,6 +310,23 @@ class WeighmentForm(QWidget):
         self.load_location.setText(pending.load_location)
         self.unload_location.setText(pending.unload_location)
         self.transporter.setText(pending.transporter)
+
+        # The rest of FR-400's "full ticket". These were omitted, so the
+        # driver, the movement, the load/unload direction, the payment mode
+        # and the money came back blank -- which is the predecessor's defect
+        # with a shorter list.
+        self.driver_name.setText(pending.driver_name)
+        if pending.movement is not None:
+            self.movement.setCurrentText(pending.movement.value)
+        if pending.load_unload is not None:
+            self.load_unload.setCurrentText(pending.load_unload.value)
+        if pending.payment_mode is not None:
+            self.payment_mode.setCurrentText(pending.payment_mode.value)
+        if pending.rate_per_tonne is not None:
+            self.rate_per_tonne.setText(f"{pending.rate_per_tonne:.2f}")
+        if pending.weighment_charge is not None:
+            self.weighment_charge.setText(f"{pending.weighment_charge:.2f}")
+
         self.show_weights()
 
     def set_manual_entry_allowed(self, allowed: bool) -> None:

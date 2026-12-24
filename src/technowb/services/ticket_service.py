@@ -28,10 +28,11 @@ from technowb.adapters.db.ticket_repository import TicketRepository
 from technowb.core.calculations import net_from_two_weights
 from technowb.core.numbering import TicketNumberFormat
 from technowb.core.permissions import Capability
-from technowb.core.types import PaymentMode, TicketStatus
+from technowb.core.types import LoadUnload, Movement, PaymentMode, TicketStatus
 from technowb.core.validation import TicketDraft
 from technowb.services.audit import AuditEvent, AuditTrail
 from technowb.services.auth import Session
+from technowb.services.weighment_service import PendingTicket
 
 __all__ = ["MasterPolicy", "SaveRefused", "TicketService"]
 
@@ -332,6 +333,62 @@ class TicketService:
         """BR-400: a vehicle with an open ticket completes it, not a new one."""
         vehicle = self.masters.find_vehicle(vehicle_number)
         return None if vehicle is None else self.tickets.open_for_vehicle(vehicle.id)
+
+    def open_tickets_for(self, vehicle_number: str) -> list[PendingTicket]:
+        """Every open ticket for this vehicle, as the chooser shows them.
+
+        BR-410 requires ticket number, party, material, first weight, capture
+        time and **age**. The predecessor's chooser omitted material and age,
+        so an operator deciding between two tickets for the same truck had
+        little to go on -- and picking the wrong one puts the second load's
+        weight on the first load's ticket.
+        """
+        vehicle = self.masters.find_vehicle(vehicle_number)
+        if vehicle is None:
+            return []
+        return [
+            self.describe_pending(ticket)
+            for ticket in self.tickets.all_open_for_vehicle(vehicle.id)
+        ]
+
+    def open_ticket_for_number(self, ticket_number: str) -> Ticket | None:
+        """The stored row behind a chosen `PendingTicket`.
+
+        The chooser works in view models so it never holds an ORM object
+        across a dialog; the save needs the row itself, and looks it up by
+        the one thing that is unique and immutable.
+        """
+        return self.tickets.find_by_number(ticket_number)
+
+    def describe_pending(self, ticket: Ticket) -> PendingTicket:
+        """A stored ticket as the form and the chooser need it -- FR-400.
+
+        Every field the first visit captured, resolved back through the
+        masters. The predecessor restored the first weight, the party and the
+        bill number, silently discarding the material, product and container
+        the operator had entered -- so a completed ticket could disagree with
+        the pending slip the driver was already holding.
+        """
+        return PendingTicket(
+            ticket_number=ticket.ticket_number,
+            vehicle_number=ticket.vehicle.number if ticket.vehicle else "",
+            first_weight_kg=ticket.first_weight_kg or 0,
+            first_weight_at=ticket.first_weight_at or ticket.created_at,
+            party_name=ticket.party.name if ticket.party else "",
+            product=ticket.product.name if ticket.product else "",
+            material=ticket.material.name if ticket.material else "",
+            container_no=ticket.container.code if ticket.container else "",
+            load_location=ticket.load_location.name if ticket.load_location else "",
+            unload_location=ticket.unload_location.name if ticket.unload_location else "",
+            transporter=ticket.transporter or "",
+            driver_name=ticket.driver_name or "",
+            movement=Movement(ticket.movement) if ticket.movement else None,
+            load_unload=LoadUnload(ticket.load_unload) if ticket.load_unload else None,
+            payment_mode=PaymentMode(ticket.payment_mode) if ticket.payment_mode else None,
+            rate_per_tonne=ticket.rate_per_tonne,
+            weighment_charge=ticket.weighment_charge,
+            remarks=ticket.remarks or "",
+        )
 
     def last_number(self, *, on: date | None = None) -> int:
         return self.tickets.last_allocated(self.number_format, on=on or self.clock().date())

@@ -16,12 +16,14 @@ from __future__ import annotations
 import logging
 import platform
 import sys
+from datetime import datetime
 from importlib import import_module, metadata
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -35,8 +37,9 @@ from technowb.app_context import AppContext, open_context
 from technowb.core.permissions import Capability
 from technowb.services.auth import Session
 from technowb.services.weighment_save import WeighmentSaver
-from technowb.services.weighment_service import WeighmentService
+from technowb.services.weighment_service import PendingTicket, WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
+from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
 from technowb.ui.settings_dialog import SettingsDialog
 from technowb.ui.users_dialog import UsersDialog
 from technowb.ui.weighment_screen import WeighmentScreen
@@ -336,39 +339,63 @@ class MainWindow(QMainWindow):
         self.weighment.reset()
 
     def _offer_pending(self) -> None:
-        """BR-400: a vehicle with an open ticket completes it.
+        """BR-400, BR-409, BR-410: a vehicle with open tickets completes one.
 
-        Looked up when the operator leaves the vehicle field, which is the
-        moment they have told us which truck it is and before they have typed
-        anything that a restore would overwrite.
+        Looked up when the operator leaves the vehicle field -- the moment
+        they have said which truck it is, and before they have typed anything
+        a restore would overwrite.
         """
         number = self.weighment.form.vehicle_number.text().strip()
         if not number or self._resuming is not None:
             return
         try:
-            open_ticket = self._context.ticket_service().open_ticket_for(number)
+            service = self._context.ticket_service()
+            open_tickets = service.open_tickets_for(number)
         except Exception:
-            log.exception("could not look up the open ticket for %s", number)
+            log.exception("could not look up open tickets for %s", number)
             return
-        if open_ticket is None:
+        if not open_tickets:
             return
 
-        answer = QMessageBox.question(
-            self,
-            "Open ticket for this vehicle",
-            f"{number} has open ticket {open_ticket.ticket_number} from "
-            f"{open_ticket.created_at:%d-%m-%Y %H:%M} with first weight "
-            f"{open_ticket.first_weight_kg} kg.\n\nComplete it now?",
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        chosen = self._choose_pending(open_tickets, number)
+        if chosen is None:
             return
-        self._resuming = open_ticket
-        self._service.draft.first_weight = open_ticket.first_weight_kg
-        self.weighment.form.show_weights()
+
+        stored = service.open_ticket_for_number(chosen.ticket_number)
+        if stored is None:  # pragma: no cover - the row vanished mid-dialog
+            return
+        self._resuming = stored
+        # FR-400: the FULL ticket, not three fields. The predecessor dropped
+        # the material, product and container the operator had entered, so a
+        # completed ticket could disagree with the pending slip the driver
+        # was already holding.
+        self._service.load_pending(chosen)
+        self.weighment.form.apply_restored()
         self.statusBar().showMessage(
-            f"Completing ticket {open_ticket.ticket_number}. Capture the second weight.",
+            f"Completing ticket {chosen.ticket_number}, open "
+            f"{describe_age(chosen.age(datetime.now()))}. Capture the second weight.",
             0,
         )
+
+    def _choose_pending(
+        self, open_tickets: list[PendingTicket], number: str
+    ) -> PendingTicket | None:
+        """One is confirmed; more than one is chosen from a list (BR-410)."""
+        if len(open_tickets) == 1:
+            only = open_tickets[0]
+            answer = QMessageBox.question(
+                self,
+                "Open ticket for this vehicle",
+                f"{number} has open ticket {only.ticket_number}, first weight "
+                f"{only.first_weight_kg} kg, open "
+                f"{describe_age(only.age(datetime.now()))}.\n\nComplete it now?",
+            )
+            return only if answer == QMessageBox.StandardButton.Yes else None
+
+        dialog = PendingTicketDialog(open_tickets, now=datetime.now(), parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.selected
 
     # ---------------------------------------------------------- actions
 
