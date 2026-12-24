@@ -473,3 +473,59 @@ class TestWithoutAnIndicator:
         assert svc.capture_refusal(now=0.0) is CaptureRefusal.NO_INDICATOR
         assert svc.display(now=0.0).is_offline
         assert svc.net_weight() is None
+
+
+class TestBannerAndButtonAgree:
+    """The banner and the Capture button must never contradict each other.
+
+    Found by running the app: the banner read "IN MOTION" while Capture was
+    enabled, because our tracker had not caught up but the indicator had
+    already reported ST. An operator told to wait while the button is live
+    will either distrust the banner or distrust the button.
+    """
+
+    def test_an_indicator_stable_reading_shows_stable_immediately(self) -> None:
+        svc, indicator = service()
+        indicator.push(15_400, at_seconds=0.0, stability=IndicatorStability.STABLE)
+        display = svc.display(now=0.1)
+        assert display.status_text == "STABLE"
+        assert svc.can_capture_first(now=0.1)
+
+    def test_an_indicator_unstable_reading_shows_motion_despite_steady_numbers(
+        self,
+    ) -> None:
+        svc, indicator = service()
+        moment = 0.0
+        while moment <= 3.0:
+            indicator.push(15_400, at_seconds=moment, stability=IndicatorStability.UNSTABLE)
+            moment += 0.1
+        display = svc.display(now=3.0)
+        assert display.status_text == "IN MOTION"
+        assert not svc.can_capture_first(now=3.0)
+
+    @pytest.mark.parametrize(
+        ("indicator_says", "steady"),
+        [
+            (IndicatorStability.STABLE, False),
+            (IndicatorStability.STABLE, True),
+            (IndicatorStability.UNSTABLE, True),
+            (IndicatorStability.UNKNOWN, True),
+            (IndicatorStability.UNKNOWN, False),
+        ],
+    )
+    def test_they_agree_in_every_combination(
+        self, indicator_says: IndicatorStability, steady: bool
+    ) -> None:
+        svc, indicator = service()
+        moment = 0.0
+        while moment <= 3.0:
+            weight = 15_400 if steady else 15_400 + int(moment * 1000)
+            indicator.push(weight, at_seconds=moment, stability=indicator_says)
+            moment += 0.1
+
+        display = svc.display(now=3.0)
+        banner_says_ready = display.status_text == "STABLE"
+        button_is_live = svc.can_capture_first(now=3.0)
+        assert (
+            banner_says_ready == button_is_live
+        ), f"banner {display.status_text!r} disagrees with capture={button_is_live}"

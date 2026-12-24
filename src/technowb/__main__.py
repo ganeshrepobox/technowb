@@ -29,6 +29,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="verify the environment and dependencies, print a report, and exit",
     )
+    parser.add_argument(
+        "--simulate",
+        action="store_true",
+        help="run against a simulated weight indicator (FR-527) -- for demos and "
+        "development with no hardware attached. Readings are flagged as simulated.",
+    )
     parser.add_argument("--verbose", action="store_true", help="debug logging to the console")
     return parser.parse_args(argv)
 
@@ -78,7 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from technowb.ui.main_window import run
 
-        return run()
+        if args.simulate:
+            log.warning("running with a SIMULATED indicator -- not for real weighments")
+        return run(simulated=args.simulate)
     except Exception:
         # NFR-203: no unhandled exception reaches the user as a stack trace.
         # The real UI gets a dialog with a support reference; at phase 0,

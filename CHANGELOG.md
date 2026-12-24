@@ -4,7 +4,7 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
-### Added — phase 5: weighment orchestration (service layer)
+### Added — phase 5: the weighment screen
 
 - `services/weighment_service.py` — the state the cabin screen binds to,
   deliberately Qt-free so every interaction rule is tested without a UI.
@@ -22,6 +22,18 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
   predecessor restored three fields and silently discarded the material,
   product, container and locations entered on the first visit.
 - Live net weight and GST breakdown, derived and read-only (FR-411).
+- `ui/live_weight.py` — the 60 pt weight panel (NFR-300) with the OFFLINE
+  alarm and the SIMULATED badge, in a tabular font so settling digits do
+  not shift sideways.
+- `ui/weighment_form.py` — every field of section 6.1, including the seven
+  the predecessor saved and printed with no input control at all (D2).
+  Enter advances (NFR-302), text is forced uppercase on paste as well as
+  typing (K11), and the selectors start with no selection (FR-608).
+- `ui/weighment_screen.py` — F1/F2/F4/F5 shortcuts with the key printed on
+  each button (NFR-303). The predecessor's Capture and Save were
+  mouse-only.
+- `--simulate` runs the whole application against the simulated indicator
+  with no hardware attached (FR-527).
 
 ### Added — phase 4: the weight indicator
 

@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from technowb import __version__, paths
+from technowb.services.weighment_service import WeighmentService
+from technowb.ui.weighment_screen import WeighmentScreen
 
 # Dependencies the code genuinely imports today, and which MUST therefore be
 # present in a packaged build. `--check` fails if any is missing.
@@ -124,22 +126,64 @@ def _environment_report() -> str:
 
 
 class MainWindow(QMainWindow):
-    """Placeholder shell. Replaced in phase 5 by the weighment screen."""
+    """The application window. Hosts the weighment screen."""
+
+    def __init__(self, *, simulated: bool = False) -> None:
+        super().__init__()
+        self.setWindowTitle(f"technowb {__version__}")
+        # NFR-304: must work at 1366x768 and above, so the window asks for a
+        # size that fits one rather than assuming a large monitor.
+        self.resize(1280, 760)
+        self.setMinimumSize(1100, 700)
+
+        indicator: object
+        if simulated:
+            from technowb.adapters.fake_indicator import (
+                SimulatedWeightIndicator,
+                weighment_cycle,
+            )
+
+            indicator = SimulatedWeightIndicator(script=weighment_cycle(), loop=True)
+        else:
+            from technowb.adapters.serial_indicator import SerialWeightIndicator
+
+            indicator = SerialWeightIndicator()
+
+        self._indicator = indicator
+        self._service = WeighmentService(indicator=indicator)  # type: ignore[arg-type]
+        # NOT `self.screen` -- QWidget.screen() already exists and returns a
+        # QScreen, so assigning over it shadows a Qt method.
+        self.weighment = WeighmentScreen(self._service)
+        self.setCentralWidget(self.weighment)
+
+        indicator.start()  # type: ignore[attr-defined]
+
+    def closeEvent(self, event: object) -> None:  # noqa: N802 -- Qt's name
+        """Release the indicator and the timers.
+
+        NFR-200 requires a 30-day unattended run with no leaks, and defect D1
+        was precisely a reader that was never reaped -- so shutdown is
+        explicit rather than left to the garbage collector.
+        """
+        self.weighment.stop()
+        self._indicator.stop()  # type: ignore[attr-defined]
+        super().closeEvent(event)  # type: ignore[arg-type]
+
+
+class BuildCheckWindow(QMainWindow):
+    """The phase-0 environment report, still reachable via ``--check``.
+
+    Kept because it is what the installer and CI run against a packaged build
+    to catch defect D30 -- a dependency missing from the bundle.
+    """
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"technowb {__version__}  --  Phase 0 build check")
+        self.setWindowTitle(f"technowb {__version__}  --  build check")
         self.resize(820, 560)
 
         heading = QLabel("Build verification")
         heading.setStyleSheet("font-size: 20px; font-weight: 600; padding: 4px 0;")
-
-        subheading = QLabel(
-            "Phase 0 scaffold. Confirms Qt loads, paths resolve outside the "
-            "install directory, and required dependencies are bundled."
-        )
-        subheading.setWordWrap(True)
-        subheading.setStyleSheet("color: #555; padding-bottom: 8px;")
 
         report = QPlainTextEdit(_environment_report())
         report.setReadOnly(True)
@@ -148,7 +192,6 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout()
         layout.setContentsMargins(16, 12, 16, 16)
         layout.addWidget(heading)
-        layout.addWidget(subheading)
         layout.addWidget(report)
 
         container = QWidget()
@@ -156,7 +199,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
 
-def run() -> int:
+def run(*, simulated: bool = False) -> int:
     """Start the Qt application. Returns the process exit code."""
     # NFR-304: Qt 6 handles per-monitor DPI natively. The predecessor computed
     # one scale factor at startup and never recomputed it, as a workaround for
@@ -169,6 +212,6 @@ def run() -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("Techno Scale Weighing Solutions")
 
-    window = MainWindow()
+    window = MainWindow(simulated=simulated)
     window.show()
     return app.exec()

@@ -144,13 +144,35 @@ class WeightDisplay:
         )
 
     @property
+    def effective_stability(self) -> StabilityState:
+        """Stability as the capture gate judges it.
+
+        FR-506: where the indicator sends its own status word it is
+        authoritative, so a reading it marks ST counts as stable even before
+        our own hold window has elapsed, and one it marks US does not count as
+        stable however steady the numbers look.
+
+        This exists because the banner and the button MUST agree. Running the
+        app showed the banner reading "IN MOTION" while Capture was enabled --
+        our tracker had not caught up but the indicator had already reported
+        ST. An operator told to wait while the button is live will either
+        distrust the banner or distrust the button, and both are bad.
+        """
+        if self.indicator_says is IndicatorStability.UNSTABLE:
+            return StabilityState.IN_MOTION
+        if self.indicator_says is IndicatorStability.STABLE:
+            return StabilityState.STABLE
+        return self.stability
+
+    @property
     def status_text(self) -> str:
         """The state banner beside the weight, readable across a cabin."""
         if self.is_offline:
             return "INDICATOR OFFLINE"
-        if self.stability is StabilityState.STABLE:
+        stability = self.effective_stability
+        if stability is StabilityState.STABLE:
             return "STABLE"
-        if self.stability is StabilityState.NO_DATA:
+        if stability is StabilityState.NO_DATA:
             return "WAITING"
         return "IN MOTION"
 

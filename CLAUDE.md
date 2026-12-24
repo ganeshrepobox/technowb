@@ -56,6 +56,9 @@ Before adding **any** dependency, read `docs/TECH-STACK.md` §9. A GPL or AGPL d
 ## Commands
 
 ```bash
+# See it working, with no hardware attached
+.venv/Scripts/python -m technowb --simulate
+
 # Setup (once)
 python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"
@@ -92,7 +95,8 @@ Use the `release` skill for a real release — it has the full checklist.
 | 2 — database schema, models, Alembic baseline | **done**. 15 tables, migrations round-trip with data. |
 | 3 — port the eight ReportLab layouts | **all 8 ported, 0 verified.** See Blocked work. |
 | 4 — serial adapter, simulator, stability gate, offline alarm | **done**. Framing ported, D1 fixed and pinned by tests. |
-| 5 — the weighment UI, all four modes | **in progress.** Service layer done (98%); widgets next. |
+| 5 — the weighment UI | **done**. Runs end to end with `--simulate`. |
+| 6 — masters, settings, users, permissions, audit | **next** |
 
 `core/` now holds, all tested directly against the requirement IDs:
 
