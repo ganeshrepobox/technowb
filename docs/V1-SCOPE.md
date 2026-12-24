@@ -43,6 +43,7 @@ the old system is switched off or the product is sold to a second site.
 |---|---|---|
 | 3.1 | FR-809 — `DUPLICATE COPY` on the second A5_DOUBLE slip | owner |
 | 3.2 | All eight layouts printed on the real hardware — thermal roll and dot matrix especially, where the driver decides the margins | owner |
+| 3.3 | A week of parallel running against the old system, with the figures reconciled | owner |
 
 For 3.2, point the live print tests at the real printer rather than clicking
 through the UI eight times:
@@ -54,7 +55,6 @@ python -m pytest tests/integration/test_printing.py
 
 Not a print-to-file driver: `Microsoft Print to PDF` prompts for a filename,
 stalls with nobody to answer it, and then fails in `StartDoc`.
-| 3.3 | A week of parallel running against the old system, with the figures reconciled | owner |
 
 ## OUT — deferred past v1.0, deliberately
 
