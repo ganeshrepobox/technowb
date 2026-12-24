@@ -624,6 +624,38 @@ _SPECS: tuple[SettingSpec, ...] = (
         choices=("HOURLY", "DAILY", "WEEKLY"),
     ),
     _spec("backup.local_path", _G.BACKUP, _K.TEXT, "", "Local backup folder"),
+    _spec(
+        "backup.hour",
+        _G.BACKUP,
+        _K.INTEGER,
+        "23",
+        "Scheduled hour",
+        minimum="0",
+        maximum="23",
+        note="FR-1700. Checked when the application is running rather than "
+        "fired by a timer: a cabin PC is switched off at night, and a backup "
+        "that only happens when the machine is awake at the right minute "
+        "never happens.",
+    ),
+    _spec(
+        "backup.minute",
+        _G.BACKUP,
+        _K.INTEGER,
+        "30",
+        "Scheduled minute",
+        minimum="0",
+        maximum="59",
+    ),
+    _spec(
+        "backup.stale_after_hours",
+        _G.BACKUP,
+        _K.INTEGER,
+        "48",
+        "Warn when the last backup is older than (hours)",
+        minimum="1",
+        maximum="720",
+        note="FR-1706.",
+    ),
     _spec("backup.secondary_path", _G.BACKUP, _K.TEXT, "", "Secondary backup folder"),
     _spec(
         "backup.retention_count",

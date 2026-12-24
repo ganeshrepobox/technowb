@@ -58,6 +58,7 @@ from technowb.services.auth import (
     hash_password,
     needs_rehash,
 )
+from technowb.services.backup_service import BackupRecord, BackupService
 from technowb.services.settings_service import SettingsService
 from technowb.services.ticket_service import MasterPolicy, TicketService
 from technowb.services.user_service import UserService
@@ -286,6 +287,48 @@ class AppContext:
             containers=True,
             locations=True,
         )
+
+    def backup_service(self) -> BackupService:
+        """FR-1700 to FR-1706, configured from the site's settings."""
+        secondary = self.settings.text("backup.secondary_path").strip()
+        local = self.settings.text("backup.local_path").strip()
+        return BackupService(
+            audit=self.audit,
+            clock=_now,
+            database_path=paths.database_file(),
+            backups_dir=Path(local) if local else paths.backups_dir(),
+            photos_dir=paths.photos_dir(),
+            retention=self.settings.integer("backup.retention_count"),
+            secondary_dir=Path(secondary) if secondary else None,
+            stale_after_hours=self.settings.integer("backup.stale_after_hours"),
+            # Secrets are stripped by the service; this is the raw stored
+            # form, which for a secret is already ciphertext.
+            settings_snapshot=dict(self.settings.export()),
+        )
+
+    def backup_if_due(self) -> BackupRecord | None:
+        """FR-1700. Called at start-up and periodically while running.
+
+        Returns the record when one was taken, so the window can say so.
+        Never raises: a failed backup is reported, and must not stop an
+        operator weighing a truck.
+        """
+        if not self.settings.flag("backup.enabled"):
+            return None
+        service = self.backup_service()
+        try:
+            if not service.is_due(
+                at=_now(),
+                scheduled_hour=self.settings.integer("backup.hour"),
+                scheduled_minute=self.settings.integer("backup.minute"),
+            ):
+                return None
+            record = service.create(None, reason="scheduled")
+        except Exception:
+            log.exception("the scheduled backup failed")
+            return None
+        self.db.commit()
+        return record
 
     def ticket_service(self) -> TicketService:
         """Built per call, so a settings change takes effect on the next

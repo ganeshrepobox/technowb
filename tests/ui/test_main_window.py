@@ -55,10 +55,21 @@ def test_the_window_opens_with_the_weighment_screen(window: MainWindow) -> None:
 
 def test_the_signed_in_user_is_always_visible(window: MainWindow) -> None:
     """An operator who cannot see whose name goes on the ticket has no way to
-    notice that the previous shift never signed out."""
-    message = window.statusBar().currentMessage()
-    assert "Site Owner" in message
-    assert "ADMIN" in message
+    notice that the previous shift never signed out.
+
+    Read from the permanent widget rather than `currentMessage()`: transient
+    messages share one slot, and this previously used it -- so the overdue
+    backup warning replaced the identity and it never came back.
+    """
+    shown = window.identity_label.text()
+    assert "Site Owner" in shown
+    assert "ADMIN" in shown
+
+
+def test_a_transient_message_does_not_hide_the_identity(window: MainWindow) -> None:
+    """The regression that made the test above necessary."""
+    window.statusBar().showMessage("Ticket TSW/26-27/000001 completed.", 5000)
+    assert "Site Owner" in window.identity_label.text()
 
 
 def test_the_title_names_the_user(window: MainWindow) -> None:

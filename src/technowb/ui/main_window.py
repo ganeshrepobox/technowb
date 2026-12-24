@@ -19,7 +19,7 @@ import sys
 from datetime import datetime
 from importlib import import_module, metadata
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
@@ -39,6 +39,7 @@ from technowb.services.auth import Session
 from technowb.services.weighment_save import WeighmentSaver
 from technowb.services.weighment_service import PendingTicket, WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
+from technowb.ui.backup_dialog import BackupDialog
 from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
 from technowb.ui.reports_window import ReportsWindow
@@ -241,6 +242,7 @@ class MainWindow(QMainWindow):
 
         self._build_menus()
         self._show_identity()
+        self._start_backup_schedule()
 
         indicator.start()  # type: ignore[attr-defined]
 
@@ -291,6 +293,11 @@ class MainWindow(QMainWindow):
         self.action_tickets.setEnabled(self._session.can(Capability.VIEW_REPORTS))
         admin_menu.addAction(self.action_tickets)
 
+        self.action_backups = QAction("&Backups...", self)
+        self.action_backups.triggered.connect(self._open_backups)
+        self.action_backups.setEnabled(self._session.can(Capability.VIEW_REPORTS))
+        admin_menu.addAction(self.action_backups)
+
         self.action_users = QAction("&Users...", self)
         self.action_users.triggered.connect(self._open_users)
         self.action_users.setEnabled(self._session.can(Capability.MANAGE_USERS))
@@ -302,10 +309,39 @@ class MainWindow(QMainWindow):
         An operator who cannot see whose name is going on the ticket they are
         about to print has no way to notice that the previous shift never
         signed out.
+
+        A **permanent widget**, not `showMessage`. Transient messages share
+        one slot, so the next thing to use it -- a saved ticket, the overdue
+        backup warning -- replaced the identity and it never came back.
         """
-        self.statusBar().showMessage(
+        self.identity_label = QLabel(
             f"Signed in: {self._session.full_name}  ({self._session.role.value})"
         )
+        self.statusBar().addPermanentWidget(self.identity_label)
+
+    def _start_backup_schedule(self) -> None:
+        """FR-1700. Checked at start-up and hourly thereafter.
+
+        A cabin PC is often switched off overnight, so a timer set for 23:30
+        would simply never fire. Asking "is one due?" catches up the next
+        time the machine is on.
+        """
+        self._backup_timer = QTimer(self)
+        self._backup_timer.setInterval(60 * 60 * 1000)
+        self._backup_timer.timeout.connect(self._run_scheduled_backup)
+        self._backup_timer.start()
+        self._run_scheduled_backup()
+
+        status = self._context.backup_service().status()
+        if status.is_stale:
+            # FR-1706: prominent, not buried. A site running without
+            # backups should be reminded every time it starts.
+            self.statusBar().showMessage(status.message, 0)
+
+    def _run_scheduled_backup(self) -> None:
+        record = self._context.backup_if_due()
+        if record is not None:
+            self.statusBar().showMessage(f"Backup written: {record.description}", 20000)
 
     # ------------------------------------------------------------- save
 
@@ -431,6 +467,14 @@ class MainWindow(QMainWindow):
     def _open_tickets(self) -> None:
         TicketsDialog(self._context, self._session, self).exec()
 
+    def _open_backups(self) -> None:
+        dialog = BackupDialog(self._context, self._session, self)
+        dialog.exec()
+        if dialog.restored:
+            # The database underneath us was replaced; carrying on against
+            # a closed context would fail on the next keystroke.
+            self.close()
+
     def _open_users(self) -> None:
         UsersDialog(self._context, self._session, self).exec()
 
@@ -452,6 +496,7 @@ class MainWindow(QMainWindow):
         was precisely a reader that was never reaped -- so shutdown is
         explicit rather than left to the garbage collector.
         """
+        self._backup_timer.stop()
         self.weighment.stop()
         self._indicator.stop()  # type: ignore[attr-defined]
         super().closeEvent(event)  # type: ignore[arg-type]
