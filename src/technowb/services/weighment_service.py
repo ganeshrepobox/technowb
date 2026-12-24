@@ -190,6 +190,11 @@ class WeighmentService:
     stability_config: StabilityConfig = field(default_factory=StabilityConfig)
     gst: GstPolicy = field(default_factory=GstPolicy)
     goods_trading_enabled: bool = False
+    #: FR-600. The draft field names a site has made mandatory, resolved from
+    #: `mandatory.*` in the settings registry. Empty means only the rules that
+    #: are mandatory everywhere apply -- which is the predecessor's behaviour,
+    #: and a reasonable default for a site that has not configured anything.
+    mandatory_field_names: frozenset[str] = frozenset()
 
     draft: TicketDraft = field(
         default_factory=lambda: TicketDraft(ticket_type=TicketType.TWO_VISIT)
@@ -363,6 +368,19 @@ class WeighmentService:
         return result.taxable, result.gst, result.total
 
     # ----------------------------------------------------------- validation
+
+    def refresh_mandatory_fields(self) -> None:
+        """Rebuild the FR-600 map the validator reads.
+
+        Called whenever the form changes, because which fields are blank is
+        what the check is about. Only configured names are included: a field
+        absent from the map is simply not checked, which is how a site that
+        does not collect a transporter avoids being asked for one.
+        """
+        draft = self.draft
+        self.draft.mandatory_fields = {
+            name: getattr(draft, name, None) for name in sorted(self.mandatory_field_names)
+        }
 
     def validate(
         self,

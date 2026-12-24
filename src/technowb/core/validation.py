@@ -21,7 +21,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from technowb.core.calculations import CalculationError, net_from_two_weights
-from technowb.core.types import PaymentMode, TicketType
+from technowb.core.types import LoadUnload, Movement, PaymentMode, TicketType
 
 __all__ = [
     "Severity",
@@ -101,6 +101,25 @@ class TicketDraft:
     weighment_charge: object = None
     rate_per_tonne: object = None
     payment_mode: PaymentMode | None = None
+
+    # The descriptive fields. They take no part in the numeric rules, but
+    # they are what the save writes and what FR-600's per-site mandatory
+    # check reads, so they belong on the one carrier the form already treats
+    # as the single source of truth -- not left sitting in widgets where
+    # nothing below the UI can see them.
+    party: str = ""
+    product: str = ""
+    material: str = ""
+    container_no: str = ""
+    load_location: str = ""
+    unload_location: str = ""
+    transporter: str = ""
+    driver_name: str = ""
+    driver_licence: str = ""
+    movement: Movement | None = None
+    load_unload: LoadUnload | None = None
+    remarks: str = ""
+
     mandatory_fields: dict[str, object] = field(default_factory=dict)
 
 

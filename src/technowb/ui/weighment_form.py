@@ -255,6 +255,23 @@ class WeighmentForm(QWidget):
         draft.weighment_charge = self.weighment_charge.text() or None
         draft.rate_per_tonne = self.rate_per_tonne.text() or None
         draft.payment_mode = self.selected_payment_mode()
+
+        # The descriptive fields. Previously these never left their widgets,
+        # which meant the save had nothing to write and FR-600's mandatory
+        # check -- which reads `mandatory_fields` -- could never fire for any
+        # of them.
+        draft.party = self.party.text()
+        draft.product = self.product.text()
+        draft.material = self.material.text()
+        draft.container_no = self.container_no.text()
+        draft.load_location = self.load_location.text()
+        draft.unload_location = self.unload_location.text()
+        draft.transporter = self.transporter.text()
+        draft.driver_name = self.driver_name.text()
+        draft.movement = self.selected_movement()
+        draft.load_unload = self.selected_load_unload()
+        self._service.refresh_mandatory_fields()
+
         self.refresh_derived()
         self.changed.emit()
 
