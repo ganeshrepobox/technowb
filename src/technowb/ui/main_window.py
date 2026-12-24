@@ -41,6 +41,7 @@ from technowb.services.weighment_service import PendingTicket, WeighmentService
 from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
 from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
+from technowb.ui.reports_window import ReportsWindow
 from technowb.ui.settings_dialog import SettingsDialog
 from technowb.ui.tickets_dialog import TicketsDialog
 from technowb.ui.users_dialog import UsersDialog
@@ -278,6 +279,11 @@ class MainWindow(QMainWindow):
         self.action_masters.setEnabled(self._session.can(Capability.EDIT_MASTERS))
         admin_menu.addAction(self.action_masters)
 
+        self.action_reports = QAction("&Reports...", self)
+        self.action_reports.triggered.connect(self._open_reports)
+        self.action_reports.setEnabled(self._session.can(Capability.VIEW_REPORTS))
+        admin_menu.addAction(self.action_reports)
+
         self.action_tickets = QAction("&Tickets...", self)
         self.action_tickets.triggered.connect(self._open_tickets)
         # Everyone who can see a report can see the register; what they may
@@ -418,6 +424,9 @@ class MainWindow(QMainWindow):
 
     def _open_masters(self) -> None:
         MastersDialog(self._context, self._session, self).exec()
+
+    def _open_reports(self) -> None:
+        ReportsWindow(self._context, self._session, self).exec()
 
     def _open_tickets(self) -> None:
         TicketsDialog(self._context, self._session, self).exec()

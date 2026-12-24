@@ -57,6 +57,7 @@ class SettingGroup(StrEnum):
     MANDATORY = "Mandatory fields"
     MASTERS = "Masters policy"
     PENDING = "Pending tickets"
+    REPORTS = "Reports"
     EMAIL = "Email"
     BACKUP = "Backup"
     USERS = "Users"
@@ -552,6 +553,16 @@ _SPECS: tuple[SettingSpec, ...] = (
         "true",
         "Notify at start-up",
         note="FR-1208: open tickets are revenue the site has not billed.",
+    ),
+    # ----------------------------------------------------------- Reports
+    _spec(
+        "reports.export_folder",
+        _G.REPORTS,
+        _K.TEXT,
+        "",
+        "Remembered export folder",
+        note="FR-1124. Set by the Reports screen when an export is saved; "
+        "blank uses a folder under the data root.",
     ),
     # ------------------------------------------------------------- Email
     _spec("email.enabled", _G.EMAIL, _K.BOOLEAN, "false", "Enable email"),

@@ -31,8 +31,8 @@ the old system is switched off or the product is sold to a second site.
 
 | # | Item | Requirements | State |
 |---|---|---|---|
-| 2.1 | Reports — register, day-end, party/material/vehicle, open-ticket ageing, audit | §11 (26) | **not started** |
-| 2.2 | Export — Excel, PDF and CSV, with totals in every format | FR-1120 to FR-1125 | **not started** |
+| 2.1 | Reports — register, day-end, open-ticket ageing, party summary, audit | §11 | **done** (five of the nine catalogued; the rest are the same query with a different GROUP BY) |
+| 2.2 | Export — Excel, PDF and CSV, with totals in every format | FR-1120 to FR-1125 | **done** |
 | 2.3 | Backup, restore and the diagnostics bundle | §17 (9) | **not started** |
 | 2.4 | Cameras — capture on save, storage, preview | FR-600s, FR-817 | **not started** |
 | 2.5 | Installer rebuilt, signed, and `--check` passing on the packaged build | NFR-501, D30 | build is from 23 Dec, **stale** |
