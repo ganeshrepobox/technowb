@@ -66,7 +66,10 @@ def main(argv: list[str] | None = None) -> int:
     log.info("technowb %s starting (data root: %s)", __version__, paths.data_root())
 
     if args.check:
-        from technowb.ui.main_window import check_dependencies
+        # From `technowb.diagnostics`, not from the window: a build whose
+        # Qt is broken is exactly when this report is wanted, and
+        # importing the window to produce it would crash instead.
+        from technowb.diagnostics import check_dependencies
 
         report, missing_required = check_dependencies()
         origin = "packaged" if paths.is_frozen() else "source"

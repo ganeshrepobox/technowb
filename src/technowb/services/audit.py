@@ -67,6 +67,9 @@ class AuditEvent(StrEnum):
     DATA_RESET = "DATA_RESET"
     FACTORY_RESET = "FACTORY_RESET"
     BACKUP_TAKEN = "BACKUP_TAKEN"
+    # NFR-700. A diagnostics bundle leaves the site, so the fact that one
+    # was made is part of the record even though its contents are redacted.
+    DIAGNOSTICS_EXPORTED = "DIAGNOSTICS_EXPORTED"
     RESTORE_PERFORMED = "RESTORE_PERFORMED"
     MIGRATION_RUN = "MIGRATION_RUN"
 

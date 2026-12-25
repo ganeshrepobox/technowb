@@ -4,6 +4,131 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Added — v1.0 Gate 1 and Gate 2: everything between the screen and a record
+
+Phase 6 and the two gates that made the product usable rather than
+demonstrable. Summarised rather than enumerated; the commits carry the
+detail.
+
+- **Phase 6** — `core/permissions.py` (four roles, eighteen capabilities, as
+  data), `core/settings_registry.py` (~95 settings declared with kinds,
+  bounds and a secret flag), and the services behind them: authentication
+  with Argon2id, the audit trail, settings, users. Secrets are protected
+  with machine-scoped DPAPI, never stored in cleartext (defect D14).
+  `app_context.py` is the composition root.
+- **Gate 1.1 — the Save button writes a ticket.** Until this landed nothing
+  in the application had ever inserted a `Ticket` row: the services, the
+  repository and the screen were each correct and nothing joined them.
+- **Gate 1.2** — pending-ticket resume, with the two-pending chooser
+  (BR-410) and ages rendered as "1d 3h".
+- **Gate 1.3** — the printing path. `adapters/win32_printing.py` renders the
+  slip at the printer's own DPI and compensates for the hardware margin;
+  `os.startfile` could not report a failure at all, because it returns as
+  soon as the shell accepts the request.
+- **Gate 1.4 and 1.5** — the masters UI (vehicles, parties, products,
+  materials, containers, locations, stored tares) and cancel/void.
+- **Gate 2.1 and 2.2** — five reports and three export formats, with totals
+  in every format. CSV carries a UTF-8 BOM so Excel opens it correctly.
+- **Gate 2.3** — backup, verification, retention and restore. The database
+  is copied through SQLite's own backup API rather than by copying the file
+  (a WAL database is a file plus a log, and a backup that restores to a
+  corrupt database is worse than none because it is believed), every archive
+  is verified after writing, secrets are excluded, and restore writes a
+  safety copy first. The predecessor's backup module was dead code that
+  raised `NameError` if invoked (defect D17).
+
+### Fixed — v1.0 Gate 1 and Gate 2
+
+Five requirements were found inert or inverted rather than merely
+unfinished. Each shares a shape worth naming: every layer correct in
+isolation, the join never exercised.
+
+- Alembic's `fileConfig` ran with `disable_existing_loggers=True`, silently
+  disabling every `technowb.*` logger the moment migrations ran — defect D21
+  reintroduced.
+- Two-visit weighments could not be saved: `validate_for_save` demanded a
+  second weight for every draft, and the existing unit test encoded the bug
+  as correct.
+- `WeighmentService` ran on constructor defaults. The settings existed, the
+  dialog wrote them, and nothing read them — so a site could configure a
+  40-tonne capacity and still be warned at 60.
+- `load_pending`'s docstring claimed a full restore while restoring five
+  fields: the predecessor's defect, with a comment denying it.
+- Three print-parity defects, all of them tidying of the predecessor's
+  untidiness, all now pinned by the overlay gate.
+
+### Added — v1.0 Gate 2: cameras, and the release build
+
+- `core/camera_source.py` — camera sources resolved, and RTSP credentials
+  **percent-encoded** (FR-820). The predecessor composed
+  `f"rtsp://{user}:{pwd}@{ip}"`, and the live password is `Techno@2025`;
+  FFmpeg splits userinfo at the first `@`, so it has been trying to reach a
+  host called `2025@192.168.1.108` (defect D29). Encoding is idempotent, and
+  a URL the old software composed is repaired by reading the authority from
+  the right.
+- `adapters/opencv_camera.py` — the camera, keeping what the predecessor got
+  right (K14): FFmpeg with bounded open and read timeouts, `BUFFERSIZE 1`, a
+  preview thread holding only the latest frame, and reconnect with backoff.
+  `open()` requires one real frame, because an RTSP URL with a wrong password
+  reports itself open and then sends nothing.
+- `services/photo_service.py` — photo paths **recorded against the ticket**
+  (FR-816), relative to the data root (FR-1607), under the predecessor's
+  filename convention so FR-1805 can still re-link an existing site's
+  photographs. A capture failure is returned and shown (FR-817, defect D25),
+  phrased as its consequence: "No photograph was taken of this weighment".
+- The photograph is a fresh read from the stream rather than the cached
+  preview frame (FR-818), and a fallback to the cache says so.
+- `ui/camera_panel.py` — live tiles and a manual capture button (FR-819). A
+  stream with nothing recent shows a message rather than the last frame it
+  decoded; a frozen picture of the previous lorry is defect D1 with a
+  different device.
+- `adapters/fake_camera.py` and `--simulate` cameras, so the cabin screen can
+  be demonstrated with no hardware. Every frame is stamped SIMULATED.
+- `services/diagnostics_service.py` — the diagnostics bundle (NFR-700): one
+  file carrying the logs, the settings with secrets redacted, an audit tail
+  and a summary of the installation. Not the database, not the photographs,
+  not any password — and the bundle says so in plain English, because the
+  customer is emailing it to a third party.
+- `technowb/diagnostics.py` — the dependency check moved out of
+  `ui/main_window`, so `technowb.exe --check` can report a broken Qt instead
+  of dying of one.
+
+### Fixed — v1.0 Gate 2
+
+- **The installer shipped `docs/` to every customer**, which is the
+  engineering specification — and `AS-IS-BEHAVIOUR.md` quotes the
+  predecessor's live configuration verbatim, camera password included. Every
+  install carried another site's RTSP credentials in a text file under
+  Program Files. The installer compiled perfectly throughout.
+- **The installer's `--check` verification was not a gate.** It ran from
+  `[Run]`, which waits for the process and discards its exit code, so a
+  bundle missing a dependency installed silently. It now runs from `[Code]`
+  at `ssPostInstall`, reads the code, and tells whoever is standing at the
+  machine.
+- **Slips were written to an undeclared folder.** `main_window` passed
+  `data_root() / "slips"` while `paths` declared `tickets/` and the installer
+  granted write access to `tickets/`. Under a per-machine install a standard
+  operator would have saved a ticket and never received a slip.
+- **`openpyxl` was still listed as a *planned* dependency** although the
+  Excel export shipped in Gate 2 and imports it inside a function. A packaged
+  build without it would have failed at the Export button while `--check`
+  passed — defect D30 by the route that produced it the first time.
+- `TicketView.photo_paths` had been drawn by the A4 layouts since the
+  renderer was written and was never filled, so `A4_SINGLE_LARGE` printed two
+  empty boxes.
+- `build.py` could not find Inno Setup, which does not add itself to PATH, and
+  skipped the installer silently. It now searches the install directories and
+  fails loudly instead.
+
+### Changed — v1.0 Gate 2
+
+- Bundle is 225.8 MB, installer 68.7 MB. `lxml` (declared for the
+  out-of-scope Tally export and imported by nothing) is excluded, and
+  Pillow's 7.5 MB AVIF codec is pruned — 27.2 MB reclaimed in total with the
+  Qt OpenGL fallback. OpenCV accounts for 96 MB of what remains and is the
+  price of camera support; the build is past its own 220 MB advisory
+  threshold and well inside the 300 MB ceiling (NFR-504).
+
 ### Added — phase 5: the weighment screen
 
 - `services/weighment_service.py` — the state the cabin screen binds to,
@@ -76,8 +201,11 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
   month while the thermal slip keeps the alphabetic one; the dot-matrix
   form says AMOUNT rather than Weighment Charges, and uses uppercase KG.
 - `tests/fixtures/reference_slips/PARITY.md` tracks which layouts have passed
-  overlay verification. None have: the reference slips do not exist, and the
-  predecessor's licence expires 2026-12-31.
+  overlay verification. Six of eight are pixel-identical to the predecessor;
+  A4_2 and A5_DOUBLE differ only by the additions FR-808 and FR-809 require.
+  The baseline is captured from a committed copy of the predecessor's
+  `bill_manager.py`, which needs no licence to run — so the 2026-12-31
+  expiry never applied.
 
 ### Added — phase 2: the database
 

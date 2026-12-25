@@ -102,7 +102,7 @@ Use the `release` skill for a real release — it has the full checklist.
 | `release` | Cutting a release build. Multi-step, and skipping a step ships a broken installer. |
 | `add-migration` | Any database schema change. NFR-502 (upgrades preserve customer data) depends on getting this right every time. |
 
-## Current state — v1.0 Gate 2, item 2.5 (installer) remaining
+## Current state — v1.0 code complete; Gate 3 is the owner's
 
 **`docs/V1-SCOPE.md` is the authority on what is left.** This table is the
 history; that file is the plan.
@@ -117,7 +117,8 @@ history; that file is the plan.
 | 5 — the weighment UI | **done**. Runs end to end with `--simulate`. |
 | 6 — masters, settings, users, permissions, audit | **done**. |
 | v1.0 Gate 1 — save wiring, pending resume, printing, masters UI, cancel/void | **done**. |
-| v1.0 Gate 2 — reports, exports, backup/restore, cameras | **done** except item 2.5, the packaged build. |
+| v1.0 Gate 2 — reports, exports, backup/restore, cameras, installer | **done**. Bundle 225.8 MB, installer 68.7 MB, `--check` passing on the packaged build. |
+| v1.0 item 2.6 — code signing | **blocked on the owner**: needs an Azure Trusted Signing account and the Windows SDK signing tools. `build_tools/sign.py` is written and reports both. v1.0 ships unsigned by decision. |
 | v1.0 Gate 3 — the owner's: FR-809 sign-off, eight layouts on real hardware, a week of parallel running | **not startable by me.** |
 
 `core/` now holds, all tested directly against the requirement IDs:

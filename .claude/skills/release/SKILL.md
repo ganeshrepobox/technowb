@@ -18,7 +18,10 @@ The predecessor shipped a build in which the Reports window failed while everyth
 
 All four must be clean. Then confirm:
 
-- [ ] Version bumped in `pyproject.toml` **and** `build_tools/installer.iss`
+- [ ] Version bumped in `pyproject.toml` — and nowhere else. `build.py` passes
+      it to Inno Setup as `/DMyAppVersion`, so the installer cannot claim a
+      version the bundle does not have. Editing the `.iss` default would
+      create exactly the drift it is there to prevent.
 - [ ] `CHANGELOG.md` updated
 - [ ] Any schema change has an Alembic migration, tested **both** directions (see the `add-migration` skill)
 - [ ] Working tree clean and committed
@@ -57,6 +60,8 @@ python build_tools/sign.py dist/technowb-setup-<version>.exe
 
 Azure Trusted Signing. Without a signature every new customer gets a SmartScreen warning on first install, which for a paid product is a poor first impression.
 
+**Not yet possible.** No Trusted Signing account exists and the Windows SDK signing tools are not installed on the build machine; `sign.py` reports both and exits non-zero. v1.0 ships unsigned by decision — see `docs/V1-SCOPE.md` item 2.6. Do not mark a release as signed without running the verify step below and reading its output.
+
 Verify: `signtool verify /pa /v dist/technowb-setup-<version>.exe`
 
 ## Verify the packaged build — not the dev run
@@ -69,7 +74,11 @@ Install to a **clean VM**, or at minimum uninstall first. Then walk through:
 - [ ] **Reports window opens** — the specific thing D30 broke
 - [ ] Settings dialog opens; every tab renders
 - [ ] Serial indicator connects, or the simulator runs and the OFFLINE alarm appears when it should
-- [ ] Camera preview renders (the PySide6/OpenCV Qt conflict surfaces *here*, not in dev)
+- [ ] Camera preview renders (the PySide6/OpenCV Qt conflict surfaces *here*, not in dev).
+      `--check` imports PySide6 and cv2 in one process, which is the conflict's
+      shape, so a passing `--check` is real evidence — but only the GUI proves the tiles paint.
+- [ ] Help → Create a diagnostics bundle writes a zip under
+      `%PROGRAMDATA%\technowb\exports\` and names the path (NFR-700)
 - [ ] A ticket saves, and a slip prints on real hardware
 - [ ] All eight print layouts generate (see the `print-parity` skill)
 - [ ] Licence verification works: valid, expired-in-grace, and HWID-mismatch paths

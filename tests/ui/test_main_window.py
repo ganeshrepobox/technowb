@@ -158,3 +158,36 @@ def test_a_fresh_window_has_not_signed_out(window: MainWindow) -> None:
     """`run` loops back to the login dialog on this flag, so a stale True
     would put the operator back at the login screen for no reason."""
     assert window.signed_out is False
+
+
+class TestDiagnostics:
+    """NFR-700, through the menu the operator actually uses."""
+
+    def test_the_action_is_available_to_everyone(self, window: MainWindow) -> None:
+        """The person on the phone to support at seven in the morning is the
+        operator, not the owner -- and the bundle carries no secret and no
+        ticket data, so there is nothing to gate."""
+        assert window.action_diagnostics.isEnabled() is True
+
+    def test_it_writes_a_bundle_and_says_where(
+        self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        shown: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox,
+            "information",
+            lambda *args, **kwargs: shown.append(str(args[2])),
+        )
+        win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
+        qtbot.addWidget(win)
+        try:
+            win._create_diagnostics()
+        finally:
+            win.close()
+
+        assert shown, "the operator was not told anything"
+        assert "technowb-diagnostics-" in shown[0]
+        assert "not your tickets" in shown[0]
+        assert "Diagnostics bundle" in win.statusBar().currentMessage()

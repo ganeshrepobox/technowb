@@ -105,6 +105,12 @@ EXCLUDED_MODULES = (
     "ruff",
     # Banned outright (TECH-STACK.md 3.3, defects D5 and D7)
     "pandas",
+    # Declared for the Tally export, which is out of v1.0 scope, and imported
+    # by nothing. PyInstaller bundled it anyway -- 7 MB of a library the
+    # application cannot reach. It comes out of this list the day an adapter
+    # imports it for real, at which point it also moves into
+    # REQUIRED_DEPENDENCIES.
+    "lxml",
 )
 
 
@@ -218,6 +224,14 @@ PRUNE_PATHS: tuple[tuple[str, str], ...] = (
         "paints through the raster engine and never loads it; only QtQuick and "
         "QOpenGLWidget would. Nuitka excluded it automatically.",
     ),
+    (
+        "_internal/PIL/_avif.*.pyd",
+        "Pillow's AVIF codec, 7.5 MB. This application writes JPEG and reads "
+        "JPEG and PNG; no weighbridge camera produces AVIF and no printer "
+        "takes it. Safe to remove because Pillow's `Image.init()` imports "
+        "each format plugin inside its own try/except ImportError -- a "
+        "missing codec disables that format and nothing else.",
+    ),
 )
 
 
@@ -226,14 +240,20 @@ def prune_bundle(bundle: Path) -> None:
     print("\n--- Prune")
     reclaimed = 0.0
     for relative, reason in PRUNE_PATHS:
-        target = bundle / relative
-        if not target.exists():
+        # A glob, because extension filenames carry the interpreter version
+        # (`_avif.cp313-win_amd64.pyd`). A literal path would silently stop
+        # matching on the next Python upgrade and quietly hand back the
+        # megabytes it was removing.
+        targets = sorted(bundle.glob(relative)) if "*" in relative else [bundle / relative]
+        present = [path for path in targets if path.exists()]
+        if not present:
             print(f"  skip  {relative} (not present)")
             continue
-        size_mb = target.stat().st_size / (1024 * 1024)
-        target.unlink()
-        reclaimed += size_mb
-        print(f"  removed {size_mb:6.1f} MB  {relative}")
+        for target in present:
+            size_mb = target.stat().st_size / (1024 * 1024)
+            target.unlink()
+            reclaimed += size_mb
+            print(f"  removed {size_mb:6.1f} MB  {target.relative_to(bundle)}")
         print(f"          {reason}")
     print(f"\n  reclaimed {reclaimed:.1f} MB")
 
@@ -451,14 +471,46 @@ def verify_packaged_build(bundle: Path) -> None:
     print("ok")
 
 
+def _find_iscc() -> str | None:
+    """Locate the Inno Setup compiler.
+
+    PATH first, then the usual install directories. Inno Setup does **not**
+    add itself to PATH, so a machine with it correctly installed would
+    otherwise report it missing -- `sign.py` already learned this for
+    signtool, and the same fix belongs here.
+    """
+    found = shutil.which("iscc") or shutil.which("ISCC")
+    if found:
+        return found
+    roots = [
+        Path(r"C:\Program Files (x86)"),
+        Path(r"C:\Program Files"),
+    ]
+    # A winget install lands here, per-user, not under Program Files -- which
+    # is the configuration this project is actually built on.
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        roots.append(Path(local) / "Programs")
+    for root in roots:
+        for name in ("Inno Setup 6", "Inno Setup 5"):
+            candidate = root / name / "ISCC.exe"
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
 def build_installer(version: str) -> None:
-    iscc = shutil.which("iscc") or shutil.which("ISCC")
+    iscc = _find_iscc()
     if not iscc:
-        print(
-            "\nSKIPPED: Inno Setup (ISCC.exe) not on PATH.\n"
-            "  Install from https://jrsoftware.org/isdl.php and add it to PATH."
+        sys.exit(
+            "\nFAILED: Inno Setup (ISCC.exe) was not found, so no installer was built.\n"
+            "  Install it with:  winget install -e --id JRSoftware.InnoSetup\n"
+            "  or from https://jrsoftware.org/isdl.php\n"
+            "\n"
+            "  A hard failure rather than a skip: --installer was asked for, and a "
+            "bundle on its own is not a release. A silent skip is how a release goes "
+            "out with last month's installer sitting beside this month's bundle."
         )
-        return
     _run(
         [iscc, f"/DMyAppVersion={version}", str(ROOT / "build_tools" / "installer.iss")],
         description=f"Inno Setup installer (technowb {version})",

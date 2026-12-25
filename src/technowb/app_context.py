@@ -63,6 +63,7 @@ from technowb.services.auth import (
     needs_rehash,
 )
 from technowb.services.backup_service import BackupRecord, BackupService
+from technowb.services.diagnostics_service import DiagnosticsService
 from technowb.services.photo_service import PhotoService
 from technowb.services.settings_service import SettingsService
 from technowb.services.ticket_service import MasterPolicy, TicketService
@@ -410,6 +411,129 @@ class AppContext:
             retention_days=self.settings.integer("cameras.retention_days"),
             now=_now,
         )
+
+    # ----------------------------------------------------- diagnostics
+
+    def diagnostics_service(self) -> DiagnosticsService:
+        """NFR-700. The bundle a customer emails to support.
+
+        The two `describe_` callables are supplied here rather than inside
+        the service because each needs a database session or the live
+        settings, and a service that held either could not be tested without
+        one.
+        """
+        return DiagnosticsService(
+            audit=self.audit,
+            settings=self.settings,
+            logs_dir=paths.logs_dir(),
+            output_dir=paths.exports_dir(),
+            describe_system=self.describe_system,
+            describe_audit=self.describe_audit,
+            clock=_now,
+        )
+
+    def describe_system(self) -> list[str]:
+        """The state of everything a support engineer would ask about.
+
+        Every value here is one a customer is asked for over the phone and
+        cannot reliably read out: which printer, which COM port, how many
+        tickets, when the last backup was. Credentials are not included --
+        camera sources are described through ``CameraSource.description``,
+        which redacts the password (D14).
+        """
+        from technowb.adapters.db.models import AuditLog, Party, Ticket, Vehicle
+
+        lines: list[str] = ["Database"]
+        database = paths.database_file()
+        size = database.stat().st_size / (1024 * 1024) if database.exists() else 0.0
+        lines.append(f"  file          {database} ({size:.1f} MB)")
+        for label, model in (
+            ("tickets", Ticket),
+            ("vehicles", Vehicle),
+            ("parties", Party),
+            ("audit rows", AuditLog),
+        ):
+            count = self.db.scalar(select(func.count()).select_from(model))
+            lines.append(f"  {label:<13} {count}")
+        lines.append(f"  schema        {self._schema_version()}")
+
+        lines.append("")
+        lines.append("Backups")
+        try:
+            status = self.backup_service().status()
+            lines.append(f"  {status.message}")
+            lines.append(f"  archives      {len(self.backup_service().list_backups())}")
+        except Exception as exc:  # pragma: no cover - defensive
+            lines.append(f"  [could not be read: {exc!r}]")
+
+        lines.append("")
+        lines.append("Weight indicator")
+        for key in (
+            "indicator.port",
+            "indicator.baud",
+            "indicator.data_bits",
+            "indicator.parity",
+            "indicator.stop_bits",
+        ):
+            lines.append(f"  {key:<24} {self.settings.raw(key)}")
+
+        lines.append("")
+        lines.append("Printing")
+        for key in (
+            "printing.layout",
+            "printing.printer_type",
+            "printing.target_printer",
+            "printing.printer_thermal",
+            "printing.printer_dot",
+            "printing.print_on_save",
+        ):
+            lines.append(f"  {key:<24} {self.settings.raw(key) or '(not set)'}")
+
+        lines.append("")
+        lines.append("Cameras")
+        sources = self.camera_sources()
+        if not sources:
+            enabled = self.settings.flag("cameras.enabled")
+            lines.append("  none configured" if enabled else "  switched off")
+        for number, source in sorted(sources.items()):
+            lines.append(f"  camera {number}      {source.description}")
+
+        lines.append("")
+        lines.append("Numbering")
+        # The LAST issued number, not a sample of the next one: asking the
+        # allocator would consume a number, and a diagnostics bundle must
+        # never change the thing it is describing.
+        last = self.db.scalar(select(func.max(Ticket.ticket_number)))
+        lines.append(f"  last issued   {last or '(none yet)'}")
+        lines.append(
+            f"  format        {self.settings.raw('numbering.prefix')}"
+            f"{self.settings.raw('numbering.separator')}"
+            f"<year>{self.settings.raw('numbering.separator')}"
+            f"{'0' * self.settings.integer('numbering.padding_width')}"
+        )
+        return lines
+
+    def describe_audit(self, limit: int) -> list[str]:
+        """The tail of the audit trail, oldest first."""
+        from technowb.adapters.db.models import AuditLog
+
+        rows = list(
+            self.db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
+        )
+        return [
+            f"{row.occurred_at:%d-%m-%Y %H:%M:%S}  {row.user_name:<16} "
+            f"{row.event_type:<22} {row.description}"
+            for row in reversed(rows)
+        ]
+
+    def _schema_version(self) -> str:
+        from sqlalchemy import text
+
+        try:
+            version = self.db.scalar(text("SELECT version_num FROM alembic_version"))
+        except Exception:  # pragma: no cover - defensive
+            return "(unreadable)"
+        return str(version) if version else "(none)"
 
     def ticket_service(self) -> TicketService:
         """Built per call, so a settings change takes effect on the next

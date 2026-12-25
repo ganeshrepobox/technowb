@@ -67,20 +67,31 @@ def main() -> int:
     if not artifact.exists():
         return int(bool(print(f"ERROR: {artifact} does not exist. Build it first.")))
 
+    # Both preconditions are reported together, deliberately. Reporting them
+    # one at a time sends whoever is setting signing up away to install the
+    # SDK, only to be told on their return that they also need an Azure
+    # account -- two trips for one answer.
     signtool = _find_signtool()
-    if not signtool:
-        print(
-            "ERROR: signtool.exe not found.\n"
-            "  Install the Windows SDK (Signing Tools component), or add signtool to PATH."
-        )
-        return 1
-
     missing = [name for name in REQUIRED_ENV if not os.environ.get(name)]
-    if missing:
+    if not signtool or missing:
+        print("ERROR: this machine cannot sign. What is needed:\n")
+        if not signtool:
+            print(
+                "  signtool.exe was not found.\n"
+                "    Install the Windows SDK, 'Signing Tools for Desktop Apps'\n"
+                "    component, or put signtool on PATH.\n"
+            )
+        if missing:
+            print(
+                "  Trusted Signing is not configured. These environment\n"
+                "  variables are unset:\n"
+                + "\n".join(f"    {name}" for name in missing)
+                + "\n    They come from an Azure Trusted Signing profile. Never\n"
+                "    commit the values.\n"
+            )
         print(
-            "ERROR: Trusted Signing is not configured. Missing environment variables:\n"
-            + "\n".join(f"  {name}" for name in missing)
-            + "\n\nSee the module docstring. Never commit these values."
+            "Until both are in place the installer ships unsigned, and every\n"
+            "new customer gets a SmartScreen warning on first install (NFR-505)."
         )
         return 1
 

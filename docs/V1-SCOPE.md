@@ -33,9 +33,10 @@ the old system is switched off or the product is sold to a second site.
 |---|---|---|---|
 | 2.1 | Reports — register, day-end, open-ticket ageing, party summary, audit | §11 | **done** (five of the nine catalogued; the rest are the same query with a different GROUP BY) |
 | 2.2 | Export — Excel, PDF and CSV, with totals in every format | FR-1120 to FR-1125 | **done** |
-| 2.3 | Backup, restore and the diagnostics bundle | §17 (9) | **done** for backup/restore; the diagnostics bundle (NFR-700) rides with 2.5 |
+| 2.3 | Backup, restore and the diagnostics bundle | §17 (9) | **done**, including the diagnostics bundle (NFR-700) |
 | 2.4 | Cameras — capture on save, storage, preview | FR-815 to FR-820 | **done** |
-| 2.5 | Installer rebuilt, signed, and `--check` passing on the packaged build | NFR-501, D30 | build is from 23 Dec, **stale** |
+| 2.5 | Installer rebuilt, and `--check` passing on the packaged build | NFR-501, D30 | **done** |
+| 2.6 | Code signing (NFR-505) | NFR-505 | **blocked on the owner** — needs an Azure Trusted Signing account; see below |
 
 ### Gate 3: the owner's sign-offs
 
@@ -44,6 +45,23 @@ the old system is switched off or the product is sold to a second site.
 | 3.1 | FR-809 — `DUPLICATE COPY` on the second A5_DOUBLE slip | owner |
 | 3.2 | All eight layouts printed on the real hardware — thermal roll and dot matrix especially, where the driver decides the margins | owner |
 | 3.3 | A week of parallel running against the old system, with the figures reconciled | owner |
+| 3.4 | An Azure Trusted Signing account, so the installer can be signed (NFR-505) | owner |
+
+Item 3.4 is not code. Without a signature every new customer gets a Windows
+SmartScreen warning on first install, which for a paid product is a poor
+first impression and a support call. `build_tools/sign.py` is written and
+waiting; it needs six environment variables from a Trusted Signing profile:
+
+```
+AZURE_TENANT_ID  AZURE_CLIENT_ID  AZURE_CLIENT_SECRET
+TRUSTED_SIGNING_ENDPOINT  TRUSTED_SIGNING_ACCOUNT  TRUSTED_SIGNING_PROFILE
+```
+
+Trusted Signing rather than a traditional OV certificate because since 2023
+OV certificates require a hardware token, which cannot be driven from a
+build script. The pilot can run unsigned -- the owner installing it on their
+own cabin PC will click through one warning -- but the first external
+customer should not have to.
 
 For 3.2, point the live print tests at the real printer rather than clicking
 through the UI eight times:
