@@ -68,6 +68,22 @@ Verify: `signtool verify /pa /v dist/technowb-setup-<version>.exe`
 
 Install to a **clean VM**, or at minimum uninstall first. Then walk through:
 
+Start with `--check` on the installed build. It writes to whatever standard
+handles it inherits, so a console gets the report — but the binary is
+**windowed**, so the shell does not wait for it. Type it plainly at a prompt
+and the prompt returns first, with the report arriving a second later on top
+of it, which reads like a crash. It is not. Make the shell wait:
+
+```
+cmd         start /wait "" "C:\Program Files\technowb\technowb.exe" --check
+PowerShell  Start-Process "C:\Program Files\technowb\technowb.exe" -ArgumentList "--check" -NoNewWindow -Wait
+```
+
+The installer's own gate does not depend on any of this — `CurStepChanged`
+runs the same check through `Exec(..., ewWaitUntilTerminated, ResultCode)`
+and reads the exit code, which is why that gate is trustworthy and reading
+the console by eye is not.
+
 - [ ] Launches; version shown in the UI matches the release
 - [ ] Data directory created under `%PROGRAMDATA%\technowb\` — **not** inside Program Files (D13, FR-1300)
 - [ ] Installs and runs as a **standard user**, not only as Administrator
