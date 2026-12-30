@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-__all__ = ["CancelReasonDialog"]
+__all__ = ["MANUAL_WEIGHT_REASONS", "CancelReasonDialog"]
 
 #: FR-1201's suggested defaults. "Other" is last and requires the note.
 REASONS: tuple[str, ...] = (
@@ -34,6 +34,18 @@ REASONS: tuple[str, ...] = (
     "Other",
 )
 
+#: FR-515's own list, for a weight typed instead of weighed. Different
+#: reasons entirely from a cancellation: these are about why the indicator
+#: could not be used, which is what a disputed ticket turns on a year later.
+MANUAL_WEIGHT_REASONS: tuple[str, ...] = (
+    "Indicator not responding",
+    "Indicator reading implausible",
+    "Platform obstructed",
+    "Weighed on another weighbridge",
+    "Correcting a mis-keyed weight",
+    "Other",
+)
+
 _OTHER = "Other"
 _ERROR_STYLE = "color: #A3161B; font-weight: 600;"
 
@@ -41,7 +53,14 @@ _ERROR_STYLE = "color: #A3161B; font-weight: 600;"
 class CancelReasonDialog(QDialog):
     """Collect a reason, and refuse to return without one."""
 
-    def __init__(self, title: str, prompt: str, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        title: str,
+        prompt: str,
+        parent: QWidget | None = None,
+        *,
+        reasons: tuple[str, ...] = REASONS,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
@@ -51,7 +70,7 @@ class CancelReasonDialog(QDialog):
         heading.setWordWrap(True)
 
         self.reason = QComboBox()
-        self.reason.addItems(REASONS)
+        self.reason.addItems(reasons)
 
         self.note = QPlainTextEdit()
         self.note.setPlaceholderText("Add a note (required if the reason is 'Other')")
@@ -104,9 +123,16 @@ class CancelReasonDialog(QDialog):
         self.accept()
 
     @classmethod
-    def ask(cls, parent: QWidget | None, *, title: str, prompt: str) -> str | None:
+    def ask(
+        cls,
+        parent: QWidget | None,
+        *,
+        title: str,
+        prompt: str,
+        reasons: tuple[str, ...] = REASONS,
+    ) -> str | None:
         """Run the dialog. Returns the reason, or None if it was cancelled."""
-        dialog = cls(title, prompt, parent)
+        dialog = cls(title, prompt, parent, reasons=reasons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
         return dialog.text

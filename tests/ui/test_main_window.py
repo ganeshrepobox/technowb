@@ -17,6 +17,7 @@ from pytestqt.qtbot import QtBot
 from technowb.app_context import AppContext, open_context
 from technowb.core.permissions import Role
 from technowb.services.auth import Session
+from technowb.ui import main_window
 from technowb.ui.main_window import MainWindow
 
 OWNER_PASSWORD = "owner-pass-1"
@@ -27,6 +28,31 @@ def context(tmp_path: Path) -> Iterator[AppContext]:
     with open_context(tmp_path / "technowb.db") as ctx:
         ctx.create_first_admin(username="owner", full_name="Site Owner", password=OWNER_PASSWORD)
         yield ctx
+
+
+#: Button labels the last captured message box offered.
+_BUTTONS: list[str] = []
+
+
+def _capture_message_box(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record what a QMessageBox said instead of showing it.
+
+    Patches ``exec`` rather than the ``information`` class method: the
+    diagnostics dialog builds an instance so it can carry an extra button,
+    and a patch on the class method would silently match nothing.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[str] = []
+    _BUTTONS.clear()
+
+    def record(box: QMessageBox) -> int:
+        shown.append(box.text())
+        _BUTTONS.extend(button.text() for button in box.buttons())
+        return int(QMessageBox.StandardButton.Ok)
+
+    monkeypatch.setattr(QMessageBox, "exec", record)
+    return shown
 
 
 def _session(role: Role, name: str = "Site Owner") -> Session:
@@ -172,14 +198,7 @@ class TestDiagnostics:
     def test_it_writes_a_bundle_and_says_where(
         self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from PySide6.QtWidgets import QMessageBox
-
-        shown: list[str] = []
-        monkeypatch.setattr(
-            QMessageBox,
-            "information",
-            lambda *args, **kwargs: shown.append(str(args[2])),
-        )
+        shown = _capture_message_box(monkeypatch)
         win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
         qtbot.addWidget(win)
         try:
@@ -191,3 +210,70 @@ class TestDiagnostics:
         assert "technowb-diagnostics-" in shown[0]
         assert "not your tickets" in shown[0]
         assert "Diagnostics bundle" in win.statusBar().currentMessage()
+
+    def test_it_warns_that_the_folder_is_hidden(
+        self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The bundle lands under %PROGRAMDATA%, which Explorer hides. An
+        owner went looking, found no such folder, and concluded the feature
+        had not worked -- so the dialog now says so and offers to open it."""
+        shown = _capture_message_box(monkeypatch)
+        win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
+        qtbot.addWidget(win)
+        try:
+            win._create_diagnostics()
+        finally:
+            win.close()
+
+        assert "hidden by Windows" in shown[0]
+
+    def test_it_offers_to_open_the_folder(
+        self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _capture_message_box(monkeypatch)
+        win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
+        qtbot.addWidget(win)
+        try:
+            win._create_diagnostics()
+        finally:
+            win.close()
+
+        assert _BUTTONS and any("folder" in text for text in _BUTTONS)
+
+    def test_revealing_selects_the_file_rather_than_just_the_folder(
+        self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The difference between "here is a folder" and "here is the file
+        to attach to your email"."""
+        launched: list[list[str]] = []
+        monkeypatch.setattr(
+            main_window.subprocess, "Popen", lambda argv, *a, **k: launched.append(list(argv))
+        )
+        monkeypatch.setattr(main_window.sys, "platform", "win32")
+        win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
+        qtbot.addWidget(win)
+        target = tmp_path / "technowb-diagnostics-20261230-090000.zip"
+        try:
+            win._reveal(target)
+        finally:
+            win.close()
+
+        assert launched == [["explorer", f"/select,{target}"]]
+
+    def test_a_folder_that_will_not_open_is_not_an_error_dialog(
+        self, qtbot: QtBot, context: AppContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The path is already on screen and in the status bar. A second
+        dialog about Explorer helps nobody holding a support call."""
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise OSError("no shell")
+
+        monkeypatch.setattr(main_window.subprocess, "Popen", refuse)
+        monkeypatch.setattr(main_window.sys, "platform", "win32")
+        win = MainWindow(context, _session(Role.OPERATOR), simulated=True)
+        qtbot.addWidget(win)
+        try:
+            win._reveal(tmp_path / "bundle.zip")
+        finally:
+            win.close()

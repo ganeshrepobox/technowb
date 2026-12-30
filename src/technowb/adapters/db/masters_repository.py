@@ -217,6 +217,16 @@ class MastersRepository:
 
     # ----------------------------------------------------------- helpers
 
+    def derive_code(self, model: type[_Coded], name: str, *, kind: str | None = None) -> str:
+        """A free code derived from ``name`` -- FR-901's create path.
+
+        Public because a master added deliberately from the Masters screen
+        must get its code the same way an auto-created one does. Two
+        derivations would eventually disagree, and the column is unique, so
+        the disagreement would surface as an IntegrityError mid-weighment.
+        """
+        return self._unique_code(model, name, kind=kind)
+
     def _unique_code(self, model: type[_Coded], name: str, *, kind: str | None = None) -> str:
         """A derived code that is not already taken.
 

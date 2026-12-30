@@ -17,15 +17,21 @@ the old system is switched off or the product is sold to a second site.
 
 ## IN — v1.0 is not done until all of this is true
 
-### Gate 1: an operator can work a shift — **CLOSED 24 Dec 2026**
+### Gate 1: an operator can work a shift — **CLOSED 24 Dec 2026, REOPENED 30 Dec 2026**
+
+Reopened by D32 and D33, both found by the owner on the installed copy and both fixed the
+same day. The gate was closed on tests that proved each piece worked and none that asked
+whether an operator could reach it — the same miss as D31, one layer up. Items 1.4 and 1.6
+now carry what was actually true when they were first marked done.
 
 | # | Item | Requirements | State |
 |---|---|---|---|
 | 1.1 | Save wiring — the Save button writes a ticket and prints a slip | FR-400s, FR-1605 | **done** |
 | 1.2 | Pending-ticket resume, including the two-pending chooser | FR-400, BR-409, BR-410, A2, A3 | **done** |
 | 1.3 | Printing path — PDF to a Windows printer | FR-803, FR-804, FR-805 | **done** |
-| 1.4 | Masters UI — vehicles, parties, products, materials, stored tares | §9 (11) | **done** |
+| 1.4 | Masters UI — vehicles, parties, products, materials, stored tares | FR-901, §9 (11) | **done** (listed, renamed and deactivated only until D32 — there was no Add, so parties, products and materials could not be created anywhere in the application) |
 | 1.5 | Cancel and void UI | §12 (14) | **done** |
+| 1.6 | Manual weight entry — authorisation, reason, audit, slip mark | FR-514 to FR-519 | **done** (built end to end but unreachable from the UI until D33; the weight boxes were read-only for every role) |
 
 ### Gate 2: it is safe to trust with a site's records
 

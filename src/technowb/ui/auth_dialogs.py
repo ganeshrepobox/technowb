@@ -20,15 +20,23 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
 
 from technowb.app_context import AppContext
+from technowb.core.permissions import Capability
 from technowb.services.auth import AuthenticationError, Session
 from technowb.services.user_service import UserAdminError
 
-__all__ = ["ChangePasswordDialog", "FirstRunDialog", "LoginDialog", "sign_in"]
+__all__ = [
+    "ChangePasswordDialog",
+    "FirstRunDialog",
+    "LoginDialog",
+    "authorise",
+    "sign_in",
+]
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +113,15 @@ class LoginDialog(_CredentialDialog):
     nobody (AS-IS §A7.2).
     """
 
-    def __init__(self, context: AppContext, parent: QWidget | None = None) -> None:
-        super().__init__("Sign in -- technowb", parent)
+    def __init__(
+        self,
+        context: AppContext,
+        parent: QWidget | None = None,
+        *,
+        title: str = "Sign in -- technowb",
+        hint: str = "",
+    ) -> None:
+        super().__init__(title, parent)
         self._context = context
         self.session: Session | None = None
 
@@ -116,7 +131,7 @@ class LoginDialog(_CredentialDialog):
 
         self.form.addRow("&User name", self.username)
         self.form.addRow("&Password", self.password)
-        self._assemble()
+        self._assemble(hint)
         self.username.setFocus()
 
     def _submit(self) -> None:
@@ -293,3 +308,48 @@ def sign_in(context: AppContext, parent: QWidget | None = None) -> Session | Non
             context.sign_out(session)
             return None
     return session
+
+
+def authorise(
+    context: AppContext,
+    parent: QWidget | None,
+    *,
+    action: str,
+    capability: Capability,
+) -> Session | None:
+    """A Supervisor authorising one action at the operator's keyboard -- FR-303.
+
+    Returns the *approver's* session, which the caller folds into its own
+    with :meth:`Session.with_approval` so the audit entry names both people.
+    None means they gave up, or the person who signed in cannot authorise
+    this -- either way the action does not proceed.
+
+    This is a full sign-in, not a shared override password. The predecessor
+    accepted one password printed in its manual, which meant its records
+    named nobody and anybody who had read the manual was a Supervisor
+    (AS-IS A7.2, defect D24).
+    """
+    dialog = LoginDialog(
+        context,
+        parent,
+        title=f"Supervisor authorisation -- {action}",
+        hint=(
+            f"{action} needs Supervisor authority. Ask a Supervisor to sign "
+            "in here; the record will name them as the authoriser."
+        ),
+    )
+    if dialog.exec() != QDialog.DialogCode.Accepted or dialog.session is None:
+        return None
+
+    approver = dialog.session
+    if not approver.can(capability):
+        QMessageBox.warning(
+            # The dialog rather than `parent`, which may be None -- and is
+            # still alive here, so the message appears over the right window.
+            parent if parent is not None else dialog,
+            "Not authorised",
+            f"{approver.full_name} ({approver.role.value}) cannot authorise {action.lower()}.",
+            QMessageBox.StandardButton.Ok,
+        )
+        return None
+    return approver

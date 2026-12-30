@@ -338,6 +338,39 @@ class WeighmentService:
         """Whether any weight on this ticket was captured under override."""
         return self._captured_unstable
 
+    # ------------------------------------------------------- manual entry
+
+    def authorise_manual_weight(self, *, approved_by: str, reason: str) -> None:
+        """Permit a weight to be typed on this ticket -- FR-514, FR-515.
+
+        The caller has already established the authority; what this records
+        is *who* and *why*, because neither is recoverable afterwards and
+        both end up on the audit entry and the ticket. The predecessor
+        needed only a shared password and wrote nothing at all (D24).
+
+        FR-519: this applies to one ticket. ``clear`` drops it, so the next
+        truck starts from the indicator again.
+        """
+        authoriser = approved_by.strip()
+        explanation = reason.strip()
+        if not authoriser:
+            raise ValueError("A manual weight must name who authorised it")
+        if not explanation:
+            raise ValueError("A manual weight needs a reason before it may be typed")
+        self.manual_weight_authorised_by = authoriser
+        self.manual_weight_reason = explanation
+        log.warning("manual weight authorised by %s: %s", authoriser, explanation)
+
+    @property
+    def manual_weight_authorised(self) -> bool:
+        """Whether a weight may be typed on this ticket at all.
+
+        The weight boxes are read-only until this is true. Nothing validates
+        a typed weight differently from a captured one -- FR-518 -- because
+        both arrive on the same draft and ``validate`` checks the draft.
+        """
+        return self.manual_weight_authorised_by is not None
+
     # ------------------------------------------------------------- stored tare
 
     def use_stored_tare(self) -> None:

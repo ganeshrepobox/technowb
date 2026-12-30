@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from technowb.core.calculations import CalculationError, round_kg
 from technowb.core.types import LoadUnload, Movement, PaymentMode
 from technowb.services.weighment_service import WeighmentService
 
@@ -239,6 +240,11 @@ class WeighmentForm(QWidget):
             self.driver_name,
             self.rate_per_tonne,
             self.weighment_charge,
+            # Read-only until FR-514 authorisation unlocks them, and ignored
+            # by `_push_to_draft` until then -- but connected from the start,
+            # because a connection made later would miss the first keystroke.
+            self.first_weight,
+            self.second_weight,
         ):
             widget.textChanged.connect(self._push_to_draft)
         for combo in (self.movement, self.load_unload, self.payment_mode):
@@ -270,6 +276,13 @@ class WeighmentForm(QWidget):
         draft.driver_name = self.driver_name.text()
         draft.movement = self.selected_movement()
         draft.load_unload = self.selected_load_unload()
+        # FR-514. Only while a Supervisor has authorised it: the rest of the
+        # time these boxes are read-only and the draft's weights belong to
+        # the indicator, and a push from here would let a stale widget
+        # overwrite a captured reading.
+        if self._service.manual_weight_authorised:
+            draft.first_weight = _kilograms(self.first_weight.text())
+            draft.second_weight = _kilograms(self.second_weight.text())
         self._service.refresh_mandatory_fields()
 
         self.refresh_derived()
@@ -290,10 +303,21 @@ class WeighmentForm(QWidget):
             self.total_payable.setText(f"{total:.2f}")
 
     def show_weights(self) -> None:
-        """Mirror the captured weights from the draft onto the form."""
+        """Mirror the captured weights from the draft onto the form.
+
+        Signals are blocked for the write: these boxes now push back into the
+        draft while manual entry is authorised, and echoing a captured
+        reading straight back through that path is at best wasted work and at
+        worst a loop.
+        """
         draft = self._service.draft
-        self.first_weight.setText("" if draft.first_weight is None else str(draft.first_weight))
-        self.second_weight.setText("" if draft.second_weight is None else str(draft.second_weight))
+        for widget, value in (
+            (self.first_weight, draft.first_weight),
+            (self.second_weight, draft.second_weight),
+        ):
+            widget.blockSignals(True)
+            widget.setText("" if value is None else str(value))
+            widget.blockSignals(False)
         self.refresh_derived()
 
     def apply_restored(self) -> None:
@@ -388,3 +412,24 @@ class WeighmentForm(QWidget):
                 return None
 
         return parse(self.first_weight.text()), parse(self.second_weight.text())
+
+
+def _kilograms(text: str) -> int | None:
+    """A typed weight as whole kilograms, or None while it is not a number.
+
+    Rounded half-up exactly as a captured reading is (BR-415), so a weight
+    that was typed and a weight that was read off the indicator are the same
+    kind of value by the time anything downstream sees them -- which is what
+    lets FR-518's range checks apply to both without knowing the difference.
+
+    An unparseable box is None rather than an error: the operator is still
+    typing, and a validation message on every keystroke is noise. The save
+    refuses a missing weight through FR-600 like any other blank field.
+    """
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return round_kg(text)
+    except CalculationError:
+        return None

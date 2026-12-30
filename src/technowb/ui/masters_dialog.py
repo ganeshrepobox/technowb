@@ -42,6 +42,7 @@ from technowb.app_context import AppContext
 from technowb.core.permissions import Capability
 from technowb.services.auth import Session
 from technowb.services.masters_service import MasterInUseError, MastersService
+from technowb.ui.master_add_dialog import NewMasterDialog
 
 __all__ = ["MastersDialog"]
 
@@ -115,6 +116,7 @@ class MastersDialog(QDialog):
             self.tabs.addTab(self._build_tab(tab), tab.title)
         self.tabs.currentChanged.connect(lambda _index: self._refresh_current())
 
+        self.add = QPushButton("&Add...")
         self.rename = QPushButton("&Rename")
         self.toggle_active = QPushButton("&Deactivate")
         self.delete = QPushButton("De&lete")
@@ -122,6 +124,7 @@ class MastersDialog(QDialog):
         self.set_tare = QPushButton("Set stored &tare...")
         self.clear_tare = QPushButton("&Clear tare")
 
+        self.add.clicked.connect(self._add)
         self.rename.clicked.connect(self._rename)
         self.toggle_active.clicked.connect(self._toggle_active)
         self.delete.clicked.connect(self._delete)
@@ -131,6 +134,7 @@ class MastersDialog(QDialog):
 
         actions = QHBoxLayout()
         for button in (
+            self.add,
             self.rename,
             self.toggle_active,
             self.delete,
@@ -292,6 +296,23 @@ class MastersDialog(QDialog):
             )
 
     # --------------------------------------------------------- actions
+
+    def _add(self) -> None:
+        """FR-901. The way a new customer, product or material gets in.
+
+        Auto-creation on the weighment screen (FR-902) is off by default for
+        parties, products and materials so that a mistyped name cannot become
+        a permanent row -- which left no way in at all until this existed
+        (defect D32).
+        """
+        dialog = NewMasterDialog(self._tab.model, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.value is None:
+            return
+        new = dialog.value
+        self._attempt(
+            lambda: self._service.create(self._session, self._tab.model, new),
+            success=f"Added {new.name.strip()}.",
+        )
 
     def _rename(self) -> None:
         record = self._selected()

@@ -11,11 +11,14 @@ one.
 from __future__ import annotations
 
 import logging
+import subprocess
 import sys
+import time
 from datetime import datetime
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -33,13 +36,15 @@ from technowb.app_context import AppContext, open_context
 from technowb.core.permissions import Capability
 from technowb.diagnostics import environment_report
 from technowb.ports.camera import Camera
+from technowb.services.audit import AuditEvent
 from technowb.services.auth import Session
 from technowb.services.diagnostics_service import DiagnosticsError
 from technowb.services.weighment_save import WeighmentSaver
 from technowb.services.weighment_service import PendingTicket, WeighmentService
-from technowb.ui.auth_dialogs import ChangePasswordDialog, sign_in
+from technowb.ui.auth_dialogs import ChangePasswordDialog, authorise, sign_in
 from technowb.ui.backup_dialog import BackupDialog
 from technowb.ui.camera_panel import CameraPanel
+from technowb.ui.cancel_dialog import MANUAL_WEIGHT_REASONS, CancelReasonDialog
 from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.pending_dialog import PendingTicketDialog, describe_age
 from technowb.ui.reports_window import ReportsWindow
@@ -150,12 +155,18 @@ class MainWindow(QMainWindow):
         self.cameras.capture_requested.connect(self._capture_photograph)
         self.setCentralWidget(_with_cameras(self.weighment, self.cameras))
         self.weighment.save_requested.connect(self._on_save)
+        self.weighment.manual_weight_requested.connect(self._authorise_manual_weight)
         self.weighment.form.vehicle_number.editingFinished.connect(self._offer_pending)
 
         #: The PENDING ticket being completed, if the operator is on a second
         #: visit. FR-702 keeps that as one row, so the save updates this
         #: rather than inserting another.
         self._resuming: object | None = None
+
+        #: FR-303. The Supervisor who authorised a typed weight on the ticket
+        #: in progress, so the save's audit entry can name both people. FR-519
+        #: clears it with the ticket.
+        self._manual_approval: Session | None = None
 
         self._build_menus()
         self._show_identity()
@@ -326,6 +337,90 @@ class MainWindow(QMainWindow):
         else:
             self.cameras.show_message(f"{kept} photograph(s) saved.", ok=True)
 
+    def _authorise_manual_weight(self) -> None:
+        """Unlock the weight boxes for one ticket -- FR-514 to FR-519.
+
+        Three things have to happen before an operator may type a weight,
+        and the predecessor did none of them: establish that someone with
+        the authority agreed (FR-514), capture why (FR-515), and write it
+        down against the person who agreed (FR-516).
+
+        The *last live reading* goes in the audit entry deliberately. It is
+        the question a disputed ticket turns on a year later -- was the
+        indicator dead, or was it working and disagreed with? Neither the
+        ticket nor the typed value can answer that afterwards.
+        """
+        session = self._session
+        approver: Session | None = None
+        if not session.can(Capability.MANUAL_WEIGHT_OVERRIDE):
+            # FR-303: not a refusal -- a Supervisor may authorise it here,
+            # and the record will name them.
+            approver = authorise(
+                self._context,
+                self,
+                action="Entering a weight by hand",
+                capability=Capability.MANUAL_WEIGHT_OVERRIDE,
+            )
+            if approver is None:
+                return
+
+        reading = self._service.display(now=time.monotonic())
+        indicator_says = (
+            "the indicator is offline"
+            if reading.kilograms is None
+            else f"the indicator reads {reading.kilograms} kg ({reading.stability.name})"
+        )
+        reason = CancelReasonDialog.ask(
+            self,
+            title="Enter a weight by hand",
+            prompt=(
+                "This ticket will be marked as a typed weight on the printed "
+                "slip and counted as an override in the reports.\n\n"
+                f"Right now {indicator_says}.\n\n"
+                "Why can the weight not be captured from the indicator?"
+            ),
+            reasons=MANUAL_WEIGHT_REASONS,
+        )
+        if not reason:
+            return
+
+        # The authority is the approver's where there is one, and the
+        # operator's own otherwise; either way the entry names who it was.
+        acting = session.with_approval(approver) if approver is not None else session
+        authoriser = approver.full_name if approver is not None else session.full_name
+        try:
+            self._service.authorise_manual_weight(approved_by=authoriser, reason=reason)
+            self._context.audit.record(
+                acting,
+                AuditEvent.MANUAL_WEIGHT,
+                f"Manual weight entry authorised while {indicator_says}",
+                entity_type="weighment",
+                entity_id=self.weighment.form.vehicle_number.text().strip() or "(no vehicle)",
+                reason=reason,
+            )
+            self._context.commit()
+        except Exception as exc:
+            self._context.rollback()
+            log.exception("could not authorise a manual weight")
+            QMessageBox.warning(self, "Not authorised", str(exc), QMessageBox.StandardButton.Ok)
+            return
+
+        self._manual_approval = approver
+        self.weighment.apply_manual_authorisation()
+        self.weighment.form.first_weight.setFocus()
+
+    def _saving_session(self) -> Session:
+        """Who the save is attributed to -- FR-303, FR-516.
+
+        The operator, carrying the Supervisor's authorisation when one was
+        given for a typed weight. The ticket still records the operator;
+        what the approval adds is the approver's name on the audit entry,
+        which is the only thing that makes the override attributable.
+        """
+        if self._manual_approval is None:
+            return self._session
+        return self._session.with_approval(self._manual_approval)
+
     def _on_save(self) -> None:
         """FR-409: the weighment is written and the slip produced.
 
@@ -334,7 +429,7 @@ class MainWindow(QMainWindow):
         is how the predecessor's save was experienced.
         """
         try:
-            outcome = self._saver().save(self._session, existing=self._resuming)  # type: ignore[arg-type]
+            outcome = self._saver().save(self._saving_session(), existing=self._resuming)  # type: ignore[arg-type]
         except Exception as exc:
             log.exception("save failed")
             QMessageBox.warning(self, "Could not save", str(exc), QMessageBox.StandardButton.Ok)
@@ -346,6 +441,9 @@ class MainWindow(QMainWindow):
                 self, "Ticket saved", outcome.warning, QMessageBox.StandardButton.Ok
             )
         self._resuming = None
+        # FR-519: the authority was for this ticket, and the next truck
+        # starts from the indicator again. `reset` re-locks the boxes.
+        self._manual_approval = None
         self.weighment.reset()
 
     def _offer_pending(self) -> None:
@@ -412,9 +510,11 @@ class MainWindow(QMainWindow):
     def _create_diagnostics(self) -> None:
         """NFR-700. One file, written where the operator can find it.
 
-        The path is shown rather than the folder opened, because a cabin PC
-        may have no file manager association and a dialog that says
-        "created" without saying where is a support call of its own.
+        The path is shown *and* the folder can be opened from the dialog.
+        Showing it alone was not enough: the bundle lands under
+        ``%PROGRAMDATA%``, which Windows Explorer hides by default, so an
+        owner who went looking for the folder found no such folder and
+        reasonably concluded nothing had been written.
         """
         try:
             bundle = self._context.diagnostics_service().create(self._session)
@@ -435,16 +535,39 @@ class MainWindow(QMainWindow):
             return
 
         self.statusBar().showMessage(f"Diagnostics bundle: {bundle.path}", 30000)
-        QMessageBox.information(
-            self,
-            "Diagnostics bundle created",
+        box = QMessageBox(self)
+        box.setWindowTitle("Diagnostics bundle created")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(
             f"{bundle.description}\n\n{bundle.path}\n\n"
             "Email that file to support. It contains the logs, the settings "
             "with passwords removed, and a summary of this installation -- "
-            "not your tickets, photographs or database. Open it in Windows "
-            "Explorer first if you want to read it.",
-            QMessageBox.StandardButton.Ok,
+            "not your tickets, photographs or database.\n\n"
+            "That folder is hidden by Windows, so browsing to it will not "
+            "find it. Use the button below, or paste the path into the "
+            "Explorer address bar."
         )
+        box.addButton(QMessageBox.StandardButton.Ok)
+        reveal = box.addButton("Open the &folder", QMessageBox.ButtonRole.ActionRole)
+        box.exec()
+        if box.clickedButton() is reveal:
+            self._reveal(bundle.path)
+
+    def _reveal(self, path: Path) -> None:
+        """Open the containing folder, selecting the file where possible.
+
+        Explorer with ``/select`` puts the cursor on the file itself, which
+        is the difference between "here is a folder" and "here is the file
+        to attach". A failure is not worth a dialog -- the path is already
+        on screen and in the status bar -- so it is logged and dropped.
+        """
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(["explorer", f"/select,{path}"])
+            else:  # pragma: no cover -- the product is Windows-only (NFR-500)
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        except OSError:
+            log.exception("could not open the diagnostics folder")
 
     def _open_settings(self) -> None:
         SettingsDialog(self._context, self._session, self).exec()

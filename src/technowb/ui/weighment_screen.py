@@ -38,6 +38,9 @@ class WeighmentScreen(QWidget):
     """The screen an operator spends their whole shift on."""
 
     save_requested = Signal()
+    #: FR-514. The screen has neither the session nor the user service, so
+    #: it asks the window to run the authorisation and tell it the answer.
+    manual_weight_requested = Signal()
 
     def __init__(
         self,
@@ -62,6 +65,10 @@ class WeighmentScreen(QWidget):
         self.capture_second = self._action("Capture &2nd Weight", "F2")
         self.save = self._action("&Save Ticket", "F4")
         self.clear = self._action("C&lear", "F5")
+        # FR-514/517. Last, and deliberately not styled like the others: a
+        # typed weight is an exception, and the button that starts one should
+        # not sit in the muscle-memory path of Capture and Save.
+        self.manual_entry = self._action("Enter Weight by &Hand", "F6")
 
         self._build()
         self._wire(clock=clock)
@@ -85,6 +92,7 @@ class WeighmentScreen(QWidget):
         actions.setSpacing(8)
         for button in (self.capture_first, self.capture_second, self.save, self.clear):
             actions.addWidget(button)
+        actions.addWidget(self.manual_entry)
 
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
@@ -118,6 +126,7 @@ class WeighmentScreen(QWidget):
         self.capture_second.clicked.connect(lambda: self._capture(second=True))
         self.save.clicked.connect(self._on_save)
         self.clear.clicked.connect(self.reset)
+        self.manual_entry.clicked.connect(self.manual_weight_requested.emit)
         self.form.changed.connect(self._refresh_gate)
 
         # The gate is polled rather than pushed: stability can lapse with no
@@ -169,7 +178,30 @@ class WeighmentScreen(QWidget):
         self._service.clear()
         self.form.reset()
         self._set_status("", owner="validation")
+        self.apply_manual_authorisation()
         self._refresh_gate()
+
+    def apply_manual_authorisation(self) -> None:
+        """Reflect whether a weight may be typed -- FR-514, FR-517, FR-519.
+
+        Called after the window has run the authorisation, and again on every
+        reset, because the authority is good for one ticket only (FR-519) and
+        the boxes must lock themselves again behind the next truck.
+
+        The banner says so for as long as it applies. A typed weight is
+        marked on the slip and counted in the reports, and the operator
+        should not be able to forget which kind of ticket they are on.
+        """
+        authorised = self._service.manual_weight_authorised
+        self.form.set_manual_entry_allowed(authorised)
+        self.manual_entry.setEnabled(not authorised)
+        if authorised:
+            self._set_status(
+                "Weights are being entered by hand, authorised by "
+                f"{self._service.manual_weight_authorised_by}. This ticket "
+                "will be marked on the slip and in the reports.",
+                owner="validation",
+            )
 
     def _set_status(self, text: str, *, owner: str) -> None:
         """Write the banner, recording which concern owns it.

@@ -4,6 +4,95 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Fixed — master data could be listed but not added (D32)
+
+Found by the owner on the installed copy: the Masters screen had no way to
+add anything. `MastersService` had no `create` at all, and the dialog had
+Rename, Deactivate, Delete, Default rate and the tare actions — everything
+except a way in. **FR-901 (MUST)** says masters support "create, edit and
+deactivate"; two of the three existed, and `docs/V1-SCOPE.md` recorded the
+item as done.
+
+Auto-creation from the weighment screen (FR-902) hid it for vehicles,
+containers and locations, which are created by being typed. It does not
+apply to parties, products or materials — deliberately off by default, so a
+mistyped party name cannot become a permanent row — so for those three
+there was no route into the database from anywhere in the application. A
+site could not take on a new customer: the weighment screen refused the
+name with "not in the party list" and no screen could add it.
+
+- `MastersService.create()` + `NewMaster`, with the capability check,
+  the audit entry (`MASTER_CREATED`, which existed and was never written)
+  and duplicate detection through the repository's **own** normalisation —
+  so a party added here is the same row the cabin screen will match, rather
+  than a second one that splits the customer's ledger.
+- `MastersRepository.derive_code()` made public, so a deliberately added
+  master gets its code the same way an auto-created one does. Two
+  derivations would eventually disagree, and the column is unique.
+- `NewMasterDialog` — one form, showing only the fields that master has:
+  a vehicle's type, a party's GSTIN and payment terms, a product's
+  empty-movement flag (FR-909). Credit terms without a limit are refused
+  here rather than by the CHECK constraint at flush time (FR-1009).
+
+### Fixed — the manual weight override was unreachable (D33)
+
+Six MUST requirements (FR-514 to FR-519) described entering a weight by
+hand. All of it was built: the capability, the ticket column, the CHECK
+constraint requiring a reason, the mark on the printed slip, the count in
+the reports, `Session.with_approval` for FR-303, and the weight boxes
+created read-only with a comment saying they were "unlocked only by that
+flow".
+
+There was no flow. `set_manual_entry_allowed(True)` was called from
+nowhere, `manual_weights()` was read by nobody, and
+`manual_weight_authorised_by` was only ever assigned `None`. The weight
+boxes were read-only for the life of the window, for every role, so a site
+whose indicator failed could not raise a ticket at all.
+
+- `WeighmentService.authorise_manual_weight()` — records who and why, and
+  refuses either one blank (FR-514, FR-515).
+- An **Enter Weight by Hand [F6]** button, and the authorisation flow
+  behind it: the reason list of FR-515, and for an Operator a Supervisor
+  sign-in at the keyboard (FR-303) whose name goes on the audit entry
+  rather than a shared override password (the predecessor's D24).
+- The audit entry records **the last live indicator reading at the moment
+  of authorisation** (FR-516). It is the question a disputed ticket turns
+  on a year later — was the indicator dead, or working and disagreed with?
+  — and neither the ticket nor the typed value can answer it afterwards.
+- The typed weights are pushed onto the same draft a capture writes to, so
+  FR-518's range and capacity checks apply to them without knowing the
+  difference, and BR-415's half-up rounding too.
+- FR-519 is kept: the authority lasts one ticket and the boxes re-lock on
+  reset.
+
+### Fixed — the diagnostics bundle could not be found (NFR-700)
+
+Reported as "diagnostics has a hardcoded path that doesn't exist". The path
+was neither hardcoded nor wrong: the bundle was written to
+`%PROGRAMDATA%\technowb\exports`, which **Windows Explorer hides by
+default**, so an owner who went looking found no such folder and reasonably
+concluded nothing had been written. The dialog now says the folder is
+hidden and offers a button that opens Explorer with the file selected.
+
+### Known — two more capabilities of the same shape as D33
+
+Found by generalising D33's test over FR-303's approvable capabilities
+rather than fixing only the one that was reported. Both are recorded, not
+fixed, and both are marked `xfail(strict=True)` in
+`tests/ui/test_manual_weight.py`, so whoever fixes one is told to remove
+the mark.
+
+- **D34 — `CHANGE_RATE` is granted and checked nowhere.** The rate-per-tonne
+  box on the weighment form is an ordinary editable field for every role,
+  so an Operator can set what the customer is charged. The capability
+  appears in the matrix and in no other file.
+- **D35 — `OVERRIDE_CREDIT_LIMIT` can never fire.** The rule is implemented
+  in `core/validation.py`, down to the message "Supervisor authorisation
+  required", but both callers of `WeighmentService.validate()` pass no
+  party ledger, so `party_outstanding` and `party_credit_limit` are always
+  `None` and the check is skipped. FR-1009 credit limits are not enforced:
+  a party on CREDIT terms can run up any balance.
+
 ### Fixed — the packaged build could not start at all (D31)
 
 Numbered on from the predecessor's register in `docs/AS-IS-BEHAVIOUR.md`,

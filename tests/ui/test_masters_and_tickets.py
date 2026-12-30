@@ -25,8 +25,9 @@ from technowb.core.permissions import Role
 from technowb.core.types import LoadUnload, Movement, PaymentMode, TicketStatus, TicketType
 from technowb.core.validation import TicketDraft
 from technowb.services.auth import Session
-from technowb.services.masters_service import MastersService
+from technowb.services.masters_service import MastersService, NewMaster
 from technowb.ui.cancel_dialog import CancelReasonDialog
+from technowb.ui.master_add_dialog import NewMasterDialog
 from technowb.ui.masters_dialog import MastersDialog
 from technowb.ui.tickets_dialog import TicketsDialog
 
@@ -104,6 +105,23 @@ def _ticket(
     return ticket.ticket_number
 
 
+def _answer(monkeypatch: pytest.MonkeyPatch, value: NewMaster | None) -> None:
+    """Make the Add form return ``value`` without showing itself.
+
+    `value` is set on the instance rather than the class: `__init__` assigns
+    `self.value = None`, which would shadow a class attribute.
+    """
+    from PySide6.QtWidgets import QDialog as _QDialog
+
+    code = _QDialog.DialogCode.Accepted if value is not None else _QDialog.DialogCode.Rejected
+
+    def run(form: NewMasterDialog) -> object:
+        form.value = value
+        return code
+
+    monkeypatch.setattr(NewMasterDialog, "exec", run)
+
+
 # ------------------------------------------------------------- masters
 
 
@@ -168,6 +186,168 @@ class TestMastersDialog:
         vehicle = context.db.scalars(select(Vehicle)).first()
         assert vehicle is not None, "the row is still there"
         assert vehicle.active is False, "switched off, not removed"
+
+
+class TestAddingAMaster:
+    """Defect D32: the screen listed masters and could not add one.
+
+    The service's rules are tested in
+    ``tests/integration/test_masters_create.py``. What is asserted here is
+    only what the dialog can answer -- that the button exists, that it is
+    not gated on a selection the way the others are, and that a refusal
+    arrives as words.
+    """
+
+    def test_there_is_an_add_button_on_every_tab(
+        self, qtbot: QtBot, context: AppContext, admin: Session
+    ) -> None:
+        """FR-901 says create, edit and deactivate. For one release it
+        said edit and deactivate."""
+        dialog = MastersDialog(context, admin)
+        qtbot.addWidget(dialog)
+
+        for index in range(dialog.tabs.count()):
+            dialog.tabs.setCurrentIndex(index)
+            assert dialog.add.isEnabled(), f"no way in on the {dialog.tabs.tabText(index)} tab"
+
+    def test_it_does_not_need_a_row_selected(
+        self, qtbot: QtBot, context: AppContext, admin: Session
+    ) -> None:
+        """Unlike every other action here. An empty list is exactly when
+        Add is needed, and a button disabled then is the defect again."""
+        dialog = MastersDialog(context, admin)
+        qtbot.addWidget(dialog)
+
+        assert dialog.table.rowCount() == 0
+        assert dialog.add.isEnabled()
+        assert not dialog.rename.isEnabled()
+
+    def test_adding_a_party_puts_it_in_the_list(
+        self, qtbot: QtBot, context: AppContext, admin: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dialog = MastersDialog(context, admin)
+        qtbot.addWidget(dialog)
+        dialog.tabs.setCurrentIndex(1)
+        assert dialog.tabs.tabText(1) == "Parties"
+        _answer(monkeypatch, NewMaster(name="Sri Venkateswara Traders"))
+
+        dialog.add.click()
+
+        assert "Sri Venkateswara Traders" in dialog.message_text
+        names = {dialog.table.item(row, 0).text() for row in range(dialog.table.rowCount())}
+        assert "Sri Venkateswara Traders" in names
+
+    def test_a_cancelled_dialog_adds_nothing(
+        self, qtbot: QtBot, context: AppContext, admin: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dialog = MastersDialog(context, admin)
+        qtbot.addWidget(dialog)
+        dialog.tabs.setCurrentIndex(1)
+        _answer(monkeypatch, None)
+
+        dialog.add.click()
+
+        assert dialog.table.rowCount() == 0
+
+    def test_a_refusal_arrives_as_words(
+        self, qtbot: QtBot, context: AppContext, admin: Session, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Not as an exception out of a button handler, and not as a
+        transaction left half-open."""
+        dialog = MastersDialog(context, admin)
+        qtbot.addWidget(dialog)
+        dialog.tabs.setCurrentIndex(1)
+        _answer(monkeypatch, NewMaster(name="Sri Venkateswara Traders"))
+        dialog.add.click()
+
+        dialog.add.click()
+
+        assert "already" in dialog.message_text
+        assert dialog.table.rowCount() == 1
+
+
+class TestTheAddForm:
+    """Which boxes each master gets. A party on credit terms needs a limit
+    (FR-1009) and a product needs its empty-movement flag (FR-909); neither
+    fits in a single free-text box."""
+
+    def test_a_vehicle_is_asked_for_a_type_and_not_a_code(self, qtbot: QtBot) -> None:
+        form = NewMasterDialog(Vehicle)
+        qtbot.addWidget(form)
+
+        assert form.vehicle_type.isVisible() or form.vehicle_type.parent() is not None
+        assert form.code.parent() is None, "a vehicle has no code column"
+
+    def test_a_container_is_asked_only_for_its_code(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Container
+
+        form = NewMasterDialog(Container)
+        qtbot.addWidget(form)
+
+        assert form.code.parent() is None
+        assert form.default_rate.parent() is None
+
+    def test_a_credit_party_must_give_a_limit_box(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Party
+
+        form = NewMasterDialog(Party)
+        qtbot.addWidget(form)
+        form.payment_terms.setCurrentText("CREDIT")
+
+        assert form.credit_limit.isEnabled()
+
+    def test_the_limit_box_is_dead_on_cash_terms(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Party
+
+        form = NewMasterDialog(Party)
+        qtbot.addWidget(form)
+        form.payment_terms.setCurrentText("CREDIT")
+        form.credit_limit.setText("5000")
+        form.payment_terms.setCurrentText("CASH")
+
+        assert not form.credit_limit.isEnabled()
+        assert form.credit_limit.text() == "", "a value nothing would read"
+
+    def test_a_blank_name_is_refused_before_the_service_is_troubled(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Party
+
+        form = NewMasterDialog(Party)
+        qtbot.addWidget(form)
+        form.primary.setText("   ")
+        form._submit()
+
+        assert form.value is None
+        assert "name is required" in form.message_text
+
+    def test_a_rate_that_is_not_a_number(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Material
+
+        form = NewMasterDialog(Material)
+        qtbot.addWidget(form)
+        form.primary.setText("River Sand")
+        form.default_rate.setText("four hundred")
+        form._submit()
+
+        assert form.value is None
+        assert "must be a number" in form.message_text
+
+    def test_a_negative_rate(self, qtbot: QtBot) -> None:
+        from technowb.adapters.db.models import Material
+
+        form = NewMasterDialog(Material)
+        qtbot.addWidget(form)
+        form.primary.setText("River Sand")
+        form.default_rate.setText("-1")
+        form._submit()
+
+        assert form.value is None
+        assert "negative" in form.message_text
+
+    def test_it_refuses_a_class_it_cannot_describe(self) -> None:
+        from technowb.adapters.db.models import User
+
+        with pytest.raises(ValueError, match="not a master"):
+            NewMasterDialog(User)
 
 
 class TestStoredTare:
