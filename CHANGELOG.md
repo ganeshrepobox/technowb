@@ -2,7 +2,13 @@
 
 All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-30
+
+Released only because three different installers must not all be called
+`technowb-setup-0.1.0.exe`. v0.1.0 shipped twice already -- once unable to
+start (D31) and once fixed -- and this build changes what the product can
+*do*, so it gets a number of its own. There is no migration and no setting
+to change; it replaces v0.1.0 in place.
 
 ### Fixed — master data could be listed but not added (D32)
 
