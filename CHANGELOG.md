@@ -4,6 +4,46 @@ All notable changes to technowb. Requirement IDs refer to `docs/REQUIREMENTS.md`
 
 ## [Unreleased]
 
+### Fixed — the packaged build could not start at all (D31)
+
+Numbered on from the predecessor's register in `docs/AS-IS-BEHAVIOUR.md`,
+but this one is **ours**, found by installing v0.1.0 on a second machine.
+The application installed cleanly and then did nothing: the process appeared
+in Task Manager, vanished in about a second, left no window, no crash dialog
+and no Event Viewer entry.
+
+`open_context` runs `alembic upgrade head` on every start, and the build
+shipped **no data files at all** — no `alembic.ini`, no `migrations/`. Every
+gate passed: the installer compiled, the size budget held, the dependency
+check reported all 11 required dependencies present. `--check` verifies that
+each dependency *imports* and returns before the database is opened, so it
+certified a build that could not start.
+
+Fixing that revealed the same shape one line deeper. With the scripts
+present, alembic loaded `env.py`, which imports `logging.config` — and
+PyInstaller does not read data files, so nothing they import is collected.
+
+- `paths.resource_root()` — one rule for where shipped read-only files live:
+  `sys._MEIPASS` when frozen, the repository root from source. The old code
+  resolved two directories above the package, which is the *install*
+  directory when frozen, where the build had never put anything.
+- `DATA_FILES` in `build_tools/build.py`, with `_verify_bundled_data()`
+  failing the build if a migration script is missing. An `--add-data` typo
+  is otherwise silent.
+- `MIGRATION_IMPORTS` — every module imported anywhere in `migrations/`,
+  declared. The rule is absolute rather than a judgement call, because
+  declaring one already collected elsewhere costs nothing. The test that
+  enforces it caught an entry the first list missed.
+- **`--self-test`** — runs the real start-up sequence (data tree, database,
+  migrations) and stops short of the window. The build runs it against a
+  throwaway data root as a gate, so "installs cleanly, then does nothing"
+  now fails on the build machine. It does not cover the window; the camera
+  tiles and the Reports window still need a human on the installed copy.
+
+The lesson is the one this project keeps relearning, now seven times over:
+every layer was correct alone, and nothing joined the runtime's idea of
+where its data lives to the build's idea of what to ship.
+
 ### Added — v1.0 Gate 1 and Gate 2: everything between the screen and a record
 
 Phase 6 and the two gates that made the product usable rather than

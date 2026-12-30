@@ -78,13 +78,15 @@ log = logging.getLogger(__name__)
 def migrations_config(database_path: Path | None = None) -> Config:
     """Alembic configuration pointing at the installed migrations.
 
-    Resolved relative to this package rather than the working directory: in a
-    packaged build there is no repository root to be relative to.
+    Resolved through :func:`paths.resource_root`, which is the repository
+    root from source and the PyInstaller bundle directory when frozen. It
+    used to be computed here as two directories above the package, which
+    gave the install directory in a packaged build -- somewhere the build
+    never put anything. See defect D31 in ``paths.resource_root``.
     """
-    package_root = Path(__file__).resolve().parent
-    project_root = package_root.parent.parent
-    config = Config(str(project_root / "alembic.ini"))
-    config.set_main_option("script_location", str(project_root / "migrations"))
+    root = paths.resource_root()
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "migrations"))
     target = database_path or paths.database_file()
     config.set_main_option("sqlalchemy.url", f"sqlite+pysqlite:///{target}")
     return config

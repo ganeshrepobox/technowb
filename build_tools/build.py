@@ -78,7 +78,31 @@ COPYLEFT_ALLOWED = ("LGPL",)
 # gate. Defect D30 was exactly this -- the predecessor shipped a build whose
 # Reports window failed because a dependency was missing from the bundle and
 # nothing checked.
-HIDDEN_IMPORTS: tuple[str, ...] = ("technowb.ui.main_window",)
+# Modules imported by the migration scripts in `migrations/`.
+#
+# PyInstaller's analysis follows imports from the entry point. The migration
+# scripts ship as DATA (see DATA_FILES), and **PyInstaller does not read data
+# files**, so nothing they import is discovered. `migrations/env.py` imports
+# `logging.config`; the packaged build therefore got as far as loading
+# `env.py` and died on `ModuleNotFoundError: No module named
+# 'logging.config'` -- the second failure of this exact shape in one build,
+# the first being the scripts not shipping at all (defect D31).
+#
+# Declaring one already collected elsewhere costs nothing, so the rule is
+# absolute and needs no judgement: every import in `migrations/` appears
+# here. `test_runtime_resources.py` reads the scripts and enforces it.
+MIGRATION_IMPORTS: tuple[str, ...] = (
+    "logging.config",
+    "collections.abc",
+    "sqlalchemy",
+    "alembic",
+    "technowb",
+    "technowb.paths",
+    "technowb.adapters.db.models",
+    "technowb.adapters.db.types",
+)
+
+HIDDEN_IMPORTS: tuple[str, ...] = ("technowb.ui.main_window", *MIGRATION_IMPORTS)
 
 # Qt modules and heavy packages we never reach. PySide6-Essentials already
 # omits the largest offenders; this trims what remains.
@@ -174,6 +198,55 @@ def compile_native_modules() -> None:
     print("  ok")
 
 
+# Read-only files the application loads at RUNTIME. PyInstaller follows
+# imports; these are data, so it cannot discover them and will not ship them
+# unless told.
+#
+# Defect D31, and the reason this table exists at all: `open_context` runs
+# `alembic upgrade head` on every start. Without the migration scripts a
+# packaged build starts, raises `CommandError: Path doesn't exist`, logs it
+# and exits -- no window, no crash dialog, nothing in Event Viewer. `--check`
+# passes throughout, because `import alembic` succeeds and `--check` returns
+# before the database is opened. It shipped, was installed, and presented as
+# "the exe does nothing".
+#
+# (source relative to the repository root, destination inside the bundle)
+DATA_FILES: tuple[tuple[str, str], ...] = (
+    ("alembic.ini", "."),
+    ("migrations", "migrations"),
+)
+
+# Paths that must exist inside `_internal` once the above have been shipped.
+# Asserted after packaging, because an `--add-data` typo is silent: the build
+# succeeds and the application fails at the customer.
+REQUIRED_BUNDLED_DATA: tuple[str, ...] = (
+    "alembic.ini",
+    "migrations/env.py",
+    "migrations/versions",
+)
+
+
+def _verify_bundled_data(output_dir: Path) -> None:
+    """Fail the build if a runtime data file did not make it into the bundle."""
+    internal = output_dir / "_internal"
+    missing = [relative for relative in REQUIRED_BUNDLED_DATA if not (internal / relative).exists()]
+    if missing:
+        sys.exit(
+            "FAILED: runtime data missing from the bundle: "
+            + ", ".join(missing)
+            + f"\n  expected under {internal}"
+            + "\n  This is defect D31. The build would start and exit silently."
+        )
+
+    revisions = sorted((internal / "migrations" / "versions").glob("*.py"))
+    if not revisions:
+        sys.exit(
+            f"FAILED: no migration scripts in {internal / 'migrations' / 'versions'}."
+            "\n  `alembic upgrade head` would find an empty scripts folder."
+        )
+    print(f"  runtime data ok ({len(revisions)} migration script(s) bundled)")
+
+
 def package(version: str) -> Path:
     output_dir = DIST / "technowb"
     command = [
@@ -192,6 +265,9 @@ def package(version: str) -> Path:
     ]
     command += [f"--hidden-import={module}" for module in HIDDEN_IMPORTS]
     command += [f"--exclude-module={module}" for module in EXCLUDED_MODULES]
+    command += [
+        f"--add-data={ROOT / source}{os.pathsep}{destination}" for source, destination in DATA_FILES
+    ]
 
     icon = ROOT / "src" / "technowb" / "resources" / "technowb.ico"
     if icon.exists():
@@ -204,6 +280,7 @@ def package(version: str) -> Path:
 
     if not (output_dir / "technowb.exe").exists():
         sys.exit(f"FAILED: no executable produced at {output_dir / 'technowb.exe'}")
+    _verify_bundled_data(output_dir)
     return output_dir
 
 
@@ -468,7 +545,52 @@ def verify_packaged_build(bundle: Path) -> None:
             "Add them to HIDDEN_IMPORTS in this script. PyInstaller follows ordinary "
             "imports itself; anything reached dynamically must be declared."
         )
+    _check_startup(executable, env)
     print("ok")
+
+
+def _check_startup(executable: Path, env: dict[str, str]) -> None:
+    """Run the packaged build's whole start-up sequence, short of the window.
+
+    `--check` proves each dependency imports. It returns before the database
+    is opened, so it passed on a build that could not start at all: the
+    migration scripts were not bundled, `alembic upgrade head` raised, and
+    the application exited in 1.5 seconds with no window, no crash dialog and
+    nothing in Event Viewer (defect D31). It was installed on a second
+    machine before anyone found out.
+
+    Fixing that revealed the same shape one line deeper -- `env.py` imports
+    `logging.config`, which PyInstaller never collected because the scripts
+    ship as data and data is not analysed. Two failures, one build, both
+    invisible to every gate that existed.
+
+    This closes the class: the build now performs the start-up the customer
+    performs. Against a throwaway data root, so it neither reads nor touches
+    anything real on the build machine.
+    """
+    print("\n--- Start-up (database and schema migrations)")
+    with tempfile.TemporaryDirectory(prefix="technowb-startup-") as scratch:
+        result = subprocess.run(
+            [str(executable), "--self-test", "--data-root", scratch],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+            timeout=180,
+        )
+    if result.stdout.strip():
+        print("  " + result.stdout.strip().replace("\n", "\n  "))
+    if result.returncode != 0:
+        sys.exit(
+            "\nFAILED: the packaged build cannot start (defect D31).\n"
+            f"{result.stderr.strip()}\n\n"
+            "Usually a file the application reads at runtime that the build does "
+            "not ship (DATA_FILES), or a module imported by one of those files "
+            "that PyInstaller could not see (MIGRATION_IMPORTS). Do not ship this "
+            "build: it installs cleanly and then does nothing."
+        )
 
 
 def _find_iscc() -> str | None:

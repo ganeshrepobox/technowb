@@ -35,7 +35,7 @@ the old system is switched off or the product is sold to a second site.
 | 2.2 | Export — Excel, PDF and CSV, with totals in every format | FR-1120 to FR-1125 | **done** |
 | 2.3 | Backup, restore and the diagnostics bundle | §17 (9) | **done**, including the diagnostics bundle (NFR-700) |
 | 2.4 | Cameras — capture on save, storage, preview | FR-815 to FR-820 | **done** |
-| 2.5 | Installer rebuilt, and `--check` passing on the packaged build | NFR-501, D30 | **done** |
+| 2.5 | Installer rebuilt; `--check` **and** `--self-test` passing on the packaged build | NFR-501, D30, D31 | **done** (the first build installed and could not start — `--check` alone was never a sufficient gate) |
 | 2.6 | Code signing (NFR-505) | NFR-505 | **blocked on the owner** — needs an Azure Trusted Signing account; see below |
 
 ### Gate 3: the owner's sign-offs

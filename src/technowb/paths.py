@@ -39,6 +39,7 @@ __all__ = [
     "licence_dir",
     "logs_dir",
     "photos_dir",
+    "resource_root",
     "resources_dir",
     "settings_file",
     "tickets_dir",
@@ -67,6 +68,31 @@ def install_root() -> Path:
         return Path(sys.executable).parent
     # src/technowb/paths.py -> src/technowb -> src -> project root
     return Path(__file__).resolve().parent.parent.parent
+
+
+def resource_root() -> Path:
+    """Directory holding read-only files shipped *with* the program.
+
+    Deliberately **not** :func:`install_root`. PyInstaller's one-directory
+    layout puts bundled data beside the frozen modules in ``_internal``,
+    not next to the executable, and exposes that directory as
+    ``sys._MEIPASS``. Running from source there is no bundle, so the
+    repository root -- which is where ``alembic.ini`` and ``migrations/``
+    live -- is the equivalent.
+
+    This is defect D31. ``migrations_config`` resolved the migration scripts
+    two directories above the package: the repository root from source, the
+    install directory when frozen. Both were defensible; neither was where
+    the build put them, because the build shipped no data files at all. A
+    packaged build therefore started, ran ``alembic upgrade head``, raised
+    ``CommandError: Path doesn't exist`` and exited with no window and no
+    crash -- while ``--check`` still passed, because ``import alembic``
+    succeeds and ``--check`` returns before the database is opened.
+    """
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle is not None:
+        return Path(bundle)
+    return install_root()
 
 
 def resources_dir() -> Path:

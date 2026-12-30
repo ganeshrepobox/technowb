@@ -30,6 +30,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="verify the environment and dependencies, print a report, and exit",
     )
     parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run the whole start-up sequence except the window -- data "
+        "directories, database, schema migrations -- then exit",
+    )
+    parser.add_argument(
         "--simulate",
         action="store_true",
         help="run against a simulated weight indicator (FR-527) -- for demos and "
@@ -60,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_logging(
         level=logging.DEBUG if args.verbose else logging.INFO,
-        console=args.verbose or args.check,
+        console=args.verbose or args.check or args.self_test,
     )
     log = logging.getLogger(__name__)
     log.info("technowb %s starting (data root: %s)", __version__, paths.data_root())
@@ -82,6 +88,32 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         log.info("dependency check passed")
         print("\nok -- all required dependencies present")
+        return 0
+
+    if args.self_test:
+        # Everything a real start does except showing a window: create the
+        # data tree, open the database, run `alembic upgrade head`, close.
+        #
+        # `--check` cannot see this. It verifies that each dependency
+        # *imports*, and returns before the database is touched -- so it
+        # passed on a build whose migration scripts were not shipped at all,
+        # and the application exited silently at every customer (defect D31).
+        # Anything the window itself needs is still not covered; this is the
+        # start-up sequence, not a substitute for opening the application.
+        from technowb.app_context import open_context
+
+        try:
+            with open_context() as context:
+                tables = len(context.engine.dialect.get_table_names(context.db.connection()))
+        except Exception:
+            log.exception("self-test failed")
+            print(
+                "\nFAILED: start-up failed before the window. "
+                f"See {paths.logs_dir() / 'technowb.log'}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"\nok -- start-up completed: database opened, schema at head, {tables} tables")
         return 0
 
     try:

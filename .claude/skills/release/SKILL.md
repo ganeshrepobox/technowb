@@ -68,7 +68,27 @@ Verify: `signtool verify /pa /v dist/technowb-setup-<version>.exe`
 
 Install to a **clean VM**, or at minimum uninstall first. Then walk through:
 
-Start with `--check` on the installed build. It writes to whatever standard
+Start with **`--self-test`** on the installed build, before `--check` and
+before looking for a window. It performs the real start-up — data tree,
+database, `alembic upgrade head` — and stops short of the window, so one
+line tells you whether the application can start at all:
+
+```
+start /wait "" "C:\Program Files\technowb\technowb.exe" --self-test --data-root "%TEMP%\wb-selftest"
+echo exit code: %ERRORLEVEL%
+```
+
+Use a throwaway `--data-root` so the check cannot disturb live data. Exit 0
+and `ok -- start-up completed` means the database and schema are reachable;
+anything else means **do not go looking for a window**, read
+`%TEMP%\wb-selftest\logs\technowb.log` instead.
+
+This exists because v0.1.0 installed perfectly and then did nothing: the
+migration scripts were not in the bundle, and `--check` passed throughout
+(defect D31). The build now runs this as a gate, but run it on the installed
+copy too — the build gate tests the bundle, not the installation.
+
+Then `--check`. It writes to whatever standard
 handles it inherits, so a console gets the report — but the binary is
 **windowed**, so the shell does not wait for it. Type it plainly at a prompt
 and the prompt returns first, with the report arriving a second later on top
